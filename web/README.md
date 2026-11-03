@@ -43,7 +43,7 @@ See `src/router.tsx` for route definitions.
 - `/sessions/$sessionId` - Chat interface.
 - `/sessions/new` - Create new session.
 - `/sessions/$sessionId/files` - File browser with git status.
-- `/sessions/$sessionId/file` - File viewer with diff support.
+- `/sessions/$sessionId/file` - File content viewer.
 - `/sessions/$sessionId/terminal` - Terminal interface.
 - `/browse` - Workspace browser, enabled by the runner's configured workspace roots.
 - `/share` - Share-target landing (Web Share Target POST → `?id=`, or native `/share#url=&text=&title=`).
@@ -112,14 +112,15 @@ The Hub persists and enforces the lock across clients, restarts, and resume.
 
 ### File browser (`src/routes/sessions/files.tsx`)
 
-- Git status view (staged/unstaged files).
+- Git status view with inline, expandable diffs grouped by staged/unstaged files.
+- Expand/collapse all files, line numbers, word wrap, and untracked-file previews.
 - File search with ripgrep.
 - Navigate to file viewer.
 
 ### File viewer (`src/routes/sessions/file.tsx`)
 
 - File content display with syntax highlighting.
-- Staged/unstaged diff view.
+- Markdown source/preview and image previews; Git diffs are shown inline in Changes.
 
 ### Terminal (`src/routes/sessions/terminal.tsx`)
 

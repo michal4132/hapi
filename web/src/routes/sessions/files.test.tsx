@@ -1,14 +1,17 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, act } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen, act, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { I18nProvider } from '@/lib/i18n-context'
 import { clearDraft, getDraft } from '@/lib/composer-drafts'
 import { encodeBase64 } from '@/lib/utils'
 import FilesPage from './files'
+import type { GitStatusFiles } from '@/types/api'
 
 const mocks = vi.hoisted(() => ({
     navigate: vi.fn(),
     fileSearch: vi.fn(),
+    getGitDiffFile: vi.fn(),
+    readSessionFile: vi.fn(),
     sessionId: 'session-1',
     transferComposerDraftThenNavigate: vi.fn(async (
         _source: string,
@@ -28,7 +31,7 @@ const mocks = vi.hoisted(() => ({
         isLoading: boolean
     },
     gitStatus: {
-        status: null as null | Record<string, unknown>,
+        status: null as null | GitStatusFiles,
         error: null as null | string,
         isLoading: false,
         refetch: vi.fn(),
@@ -46,7 +49,10 @@ vi.mock('@/lib/composer-draft-transfer', () => ({
 }))
 
 vi.mock('@/lib/app-context', () => ({
-    useAppContext: () => ({ api: {} }),
+    useAppContext: () => ({ api: {
+        getGitDiffFile: mocks.getGitDiffFile,
+        readSessionFile: mocks.readSessionFile,
+    } }),
 }))
 
 vi.mock('@/hooks/useAppGoBack', () => ({
@@ -119,9 +125,19 @@ function renderFilesPage() {
 
 // Most tests do not render git rows; only the changes-row suite installs a status.
 beforeEach(() => {
+    // jsdom has no layout; exercise the no-observer fallback unless a test
+    // explicitly drives viewport visibility.
+    vi.stubGlobal('IntersectionObserver', undefined)
     mocks.gitStatus = { status: null, error: null, isLoading: false, refetch: vi.fn() }
     mocks.fileSearchResult = null
+    mocks.getGitDiffFile.mockReset().mockResolvedValue({
+        success: true,
+        stdout: '@@ -10 +10 @@\n-before\n+after\n',
+    })
+    mocks.readSessionFile.mockReset().mockResolvedValue({ success: true, content: encodeBase64('new file\n') })
 })
+
+afterEach(() => vi.unstubAllGlobals())
 
 describe('FilesPage search navigation', () => {
     beforeEach(() => {
@@ -216,21 +232,21 @@ describe('FilesPage tab preference', () => {
 
         expect(screen.getByRole('tab', { name: 'Changes' })).toHaveAttribute('aria-selected', 'true')
 
-        fireEvent.click(screen.getByRole('tab', { name: 'Directories' }))
+        fireEvent.click(screen.getByRole('tab', { name: 'Files' }))
         expect(window.localStorage.getItem('hapi-files-tab')).toBe('directories')
         firstRender.unmount()
 
         mocks.sessionId = 'session-2'
         renderFilesPage()
 
-        expect(screen.getByRole('tab', { name: 'Directories' })).toHaveAttribute('aria-selected', 'true')
+        expect(screen.getByRole('tab', { name: 'Files' })).toHaveAttribute('aria-selected', 'true')
     })
 
-    it('remembers Changes after the user switches back from Directories', () => {
+    it('remembers Changes after the user switches back from Files', () => {
         window.localStorage.setItem('hapi-files-tab', 'directories')
         const firstRender = renderFilesPage()
 
-        expect(screen.getByRole('tab', { name: 'Directories' })).toHaveAttribute('aria-selected', 'true')
+        expect(screen.getByRole('tab', { name: 'Files' })).toHaveAttribute('aria-selected', 'true')
 
         fireEvent.click(screen.getByRole('tab', { name: 'Changes' }))
         expect(window.localStorage.getItem('hapi-files-tab')).toBe('changes')
@@ -408,6 +424,133 @@ describe('FilesPage changes-row context menu', () => {
             params: { sessionId: 'session-1' },
             resetScroll: false,
         })
+    })
+
+    it('shows inline diffs and toggles individual files without opening the file viewer', async () => {
+        renderFilesPage()
+
+        const row = screen.getByRole('button', { name: 'README.md' })
+        expect(row).toHaveAttribute('aria-expanded', 'true')
+        expect(await screen.findByText('+after')).toBeVisible()
+        expect(mocks.getGitDiffFile).toHaveBeenCalledWith('session-1', 'README.md', false)
+        const panel = document.getElementById(row.getAttribute('aria-controls')!)!
+        expect(within(panel).getByText('-before')).toBeVisible()
+
+        fireEvent.click(row)
+        expect(row).toHaveAttribute('aria-expanded', 'false')
+        expect(panel).not.toBeVisible()
+        expect(screen.queryByText('+after')).not.toBeInTheDocument()
+        expect(mocks.navigate).not.toHaveBeenCalled()
+
+        fireEvent.click(row)
+        expect(await screen.findByText('+after')).toBeVisible()
+        expect(mocks.navigate).not.toHaveBeenCalled()
+
+        fireEvent.click(screen.getByRole('button', { name: 'View file README.md' }))
+        expect(mocks.navigate).toHaveBeenCalledWith(expect.objectContaining({
+            to: '/sessions/$sessionId/file',
+            search: { path: encodeBase64('README.md') },
+        }))
+    })
+
+    it('keeps staged and unstaged diffs independent and supports expanding/collapsing all', async () => {
+        const status = mocks.gitStatus.status!
+        status.stagedFiles = [{ ...status.unstagedFiles[0], isStaged: true }]
+        status.totalStaged = 1
+        mocks.getGitDiffFile.mockImplementation(async (_session, _path, staged) => ({
+            success: true,
+            stdout: `@@ -1 +1 @@\n-before\n+${staged ? 'staged' : 'unstaged'}\n`,
+        }))
+        renderFilesPage()
+
+        const staged = screen.getByRole('region', { name: 'Staged Changes (1)' })
+        const unstaged = screen.getByRole('region', { name: 'Unstaged Changes (1)' })
+        expect(await within(staged).findByText('+staged')).toBeVisible()
+        expect(await within(unstaged).findByText('+unstaged')).toBeVisible()
+
+        fireEvent.click(within(staged).getByRole('button', { name: 'README.md' }))
+        expect(within(unstaged).getByText('+unstaged')).toBeVisible()
+        fireEvent.click(screen.getByRole('button', { name: 'Collapse all' }))
+        expect(screen.queryByText('+unstaged')).not.toBeInTheDocument()
+        expect(screen.getByRole('button', { name: 'Collapse all' })).toBeDisabled()
+
+        fireEvent.click(screen.getByRole('button', { name: 'Expand all' }))
+        expect(await within(staged).findByText('+staged')).toBeVisible()
+        expect(await within(unstaged).findByText('+unstaged')).toBeVisible()
+        expect(mocks.navigate).not.toHaveBeenCalled()
+    })
+
+    it('defers loading expanded diffs until their cards approach the viewport', async () => {
+        const callbacks: IntersectionObserverCallback[] = []
+        const disconnect = vi.fn()
+        vi.stubGlobal('IntersectionObserver', class {
+            constructor(callback: IntersectionObserverCallback) { callbacks.push(callback) }
+            observe = vi.fn()
+            disconnect = disconnect
+        })
+        try {
+            renderFilesPage()
+            expect(mocks.getGitDiffFile).not.toHaveBeenCalled()
+            act(() => callbacks[0]([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver))
+            expect(await screen.findByText('+after')).toBeVisible()
+            expect(disconnect).toHaveBeenCalled()
+        } finally {
+            vi.unstubAllGlobals()
+        }
+    })
+
+    it('refreshes visible diffs and reloads collapsed diffs when reopened', async () => {
+        renderFilesPage()
+        expect(await screen.findByText('+after')).toBeVisible()
+
+        mocks.getGitDiffFile.mockResolvedValue({ success: true, stdout: '@@ -1 +1 @@\n-before\n+refreshed\n' })
+        fireEvent.click(screen.getByRole('button', { name: 'Refresh filesystem view' }))
+        expect(await screen.findByText('+refreshed')).toBeVisible()
+        expect(mocks.gitStatus.refetch).toHaveBeenCalledOnce()
+
+        fireEvent.click(screen.getByRole('button', { name: 'README.md' }))
+        mocks.getGitDiffFile.mockClear()
+        fireEvent.click(screen.getByRole('button', { name: 'Refresh filesystem view' }))
+        expect(mocks.getGitDiffFile).not.toHaveBeenCalled()
+        mocks.getGitDiffFile.mockResolvedValue({ success: true, stdout: '@@ -1 +1 @@\n-before\n+reopened\n' })
+        fireEvent.click(screen.getByRole('button', { name: 'README.md' }))
+        expect(await screen.findByText('+reopened')).toBeVisible()
+    })
+
+    it.each(['command', 'network'])('shows a per-file %s error and allows retry', async (failure) => {
+        if (failure === 'command') mocks.getGitDiffFile.mockResolvedValueOnce({ success: false, stderr: 'Agent offline' })
+        else mocks.getGitDiffFile.mockRejectedValueOnce(new Error('Agent offline'))
+        renderFilesPage()
+
+        expect(await screen.findByText(/Agent offline/)).toBeVisible()
+        fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+        expect(await screen.findByText('+after')).toBeVisible()
+    })
+
+    it('shows untracked file contents as additions and refreshes them', async () => {
+        mocks.gitStatus.status!.unstagedFiles[0].status = 'untracked'
+        renderFilesPage()
+
+        expect(await screen.findByText('+new file')).toBeVisible()
+        expect(mocks.readSessionFile).toHaveBeenCalledWith('session-1', 'README.md')
+        expect(mocks.getGitDiffFile).not.toHaveBeenCalled()
+        mocks.readSessionFile.mockResolvedValue({ success: true, content: encodeBase64('updated file') })
+        fireEvent.click(screen.getByRole('button', { name: 'Refresh filesystem view' }))
+        expect(await screen.findByText('+updated file')).toBeVisible()
+        expect(screen.getByText('\\ No newline at end of file')).toBeVisible()
+    })
+
+    it('handles an empty diff and binary untracked files without displaying binary data', async () => {
+        mocks.getGitDiffFile.mockResolvedValue({ success: true, stdout: '' })
+        const first = renderFilesPage()
+        expect(await screen.findByText('No changes to display.')).toBeVisible()
+        first.unmount()
+
+        mocks.gitStatus.status!.unstagedFiles[0].status = 'untracked'
+        mocks.readSessionFile.mockResolvedValue({ success: true, content: encodeBase64('\0binary') })
+        renderFilesPage()
+        expect(await screen.findByText('This looks like a binary file. It cannot be displayed.')).toBeVisible()
+        expect(screen.queryByText('+binary')).not.toBeInTheDocument()
     })
 
     it('copies the absolute path for a git change row', async () => {

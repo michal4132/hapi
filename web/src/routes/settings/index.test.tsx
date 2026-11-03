@@ -1,3 +1,4 @@
+import { DiffView } from '@/components/DiffView'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -464,6 +465,27 @@ describe('responsive settings pages', () => {
         await waitFor(() => {
             expect(updateHubSettings).toHaveBeenCalledWith({ sessionSummaryInChat: true })
         })
+    })
+
+    it('persists whitespace settings and updates open diff views', () => {
+        const page = <><SettingsDisplayPage /><DiffView oldString="" newString={' \tvalue  \n'} variant="inline" /></>
+        const view = renderPage(page)
+        const toggle = screen.getByRole('checkbox', { name: 'Show whitespace' })
+        expect(toggle).not.toBeChecked()
+        expect(view.container.querySelector('[data-whitespace]')).toBeNull()
+        fireEvent.click(toggle)
+        expect(toggle).toBeChecked()
+        expect(localStorage.getItem('hapi-show-whitespace')).toBe('1')
+        expect(view.container.querySelector('[data-whitespace="tab"]')?.textContent).toBe('\t')
+        view.unmount()
+
+        const restored = renderPage(page)
+        const restoredToggle = screen.getByRole('checkbox', { name: 'Show whitespace' })
+        expect(restoredToggle).toBeChecked()
+        expect(restored.container.querySelector('[data-whitespace]')).not.toBeNull()
+        fireEvent.click(restoredToggle)
+        expect(localStorage.getItem('hapi-show-whitespace')).toBe('0')
+        expect(restored.container.querySelector('[data-whitespace]')).toBeNull()
     })
 
     it('renders compact display controls without dropdown popovers', () => {

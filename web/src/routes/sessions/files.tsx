@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearch } from '@tanstack/react-router'
 import { PRESERVE_SESSION_SIDEBAR_SCROLL } from '@/lib/sessionNavigation'
-import type { FileSearchItem, GitFileStatus } from '@/types/api'
+import type { FileSearchItem } from '@/types/api'
 import { FileIcon } from '@/components/FileIcon'
 import { ExpandableErrorMessage } from '@/components/ExpandableErrorMessage'
 import { DirectoryTree } from '@/components/SessionFiles/DirectoryTree'
+import { GitChanges } from '@/components/SessionFiles/GitChanges'
 import { FileActionMenu } from '@/components/FileActionMenu'
 import { useFileMenuTrigger } from '@/hooks/useFileMenuTrigger'
 import type { AnchoredMenuPoint } from '@/hooks/useAnchoredMenu'
@@ -15,6 +16,7 @@ import { useSessionFilesPanel } from '@/components/SessionFilesPanel'
 import { LoadingState } from '@/components/LoadingState'
 import { useAppContext } from '@/lib/app-context'
 import { useAppGoBack } from '@/hooks/useAppGoBack'
+import { useConciseChatMode } from '@/hooks/useConciseChatMode'
 import { useGitStatusFiles } from '@/hooks/queries/useGitStatusFiles'
 import { useSession } from '@/hooks/queries/useSession'
 import { useSessionFileSearch } from '@/hooks/queries/useSessionFileSearch'
@@ -22,7 +24,6 @@ import {
     formatFileSearchError,
     formatGitStatusError,
     getDetachedBranchLabel,
-    getProjectRootLabel,
 } from '@/lib/files-i18n'
 import { encodeBase64 } from '@/lib/utils'
 import { queryKeys } from '@/lib/query-keys'
@@ -218,81 +219,6 @@ function FolderIcon(props: { className?: string }) {
     )
 }
 
-function StatusBadge(props: { status: GitFileStatus['status'] }) {
-    const { label, color } = useMemo(() => {
-        switch (props.status) {
-            case 'added':
-                return { label: 'A', color: 'var(--app-git-staged-color)' }
-            case 'deleted':
-                return { label: 'D', color: 'var(--app-git-deleted-color)' }
-            case 'renamed':
-                return { label: 'R', color: 'var(--app-git-renamed-color)' }
-            case 'untracked':
-                return { label: '?', color: 'var(--app-git-untracked-color)' }
-            case 'conflicted':
-                return { label: 'U', color: 'var(--app-git-deleted-color)' }
-            default:
-                return { label: 'M', color: 'var(--app-git-unstaged-color)' }
-        }
-    }, [props.status])
-
-    return (
-        <span
-            className="inline-flex items-center justify-center rounded border px-1.5 py-0.5 text-[10px] font-semibold"
-            style={{ color, borderColor: color }}
-        >
-            {label}
-        </span>
-    )
-}
-
-function LineChanges(props: { added: number; removed: number }) {
-    if (!props.added && !props.removed) return null
-
-    return (
-        <span className="flex items-center gap-1 text-[11px] font-mono">
-            {props.added ? (
-                <span className="text-[var(--app-diff-added-text)]">+{props.added}</span>
-            ) : null}
-            {props.removed ? (
-                <span className="text-[var(--app-diff-removed-text)]">-{props.removed}</span>
-            ) : null}
-        </span>
-    )
-}
-
-function GitFileRow(props: {
-    file: GitFileStatus
-    onOpen: () => void
-    onOpenMenu: (point: AnchoredMenuPoint) => void
-    showDivider: boolean
-}) {
-    const { t } = useTranslation()
-    const subtitle = getProjectRootLabel(props.file.filePath, t)
-    const rowHandlers = useFileMenuTrigger({
-        onOpen: props.onOpen,
-        onOpenMenu: props.onOpenMenu,
-    })
-
-    return (
-        <button
-            type="button"
-            {...rowHandlers}
-            className={`flex w-full items-center gap-3 px-3 py-2 text-left hover:bg-[var(--app-subtle-bg)] transition-colors ${props.showDivider ? 'border-b border-[var(--app-divider)]' : ''}`}
-        >
-            <FileIcon fileName={props.file.fileName} size={22} />
-            <div className="min-w-0 flex-1">
-                <div className="truncate font-medium">{props.file.fileName}</div>
-                <div className="truncate text-xs text-[var(--app-hint)]">{subtitle}</div>
-            </div>
-            <div className="flex items-center gap-2">
-                <LineChanges added={props.file.linesAdded} removed={props.file.linesRemoved} />
-                <StatusBadge status={props.file.status} />
-            </div>
-        </button>
-    )
-}
-
 function SearchResultRow(props: {
     file: FileSearchItem
     onOpen: () => void
@@ -354,6 +280,7 @@ export default function FilesPage() {
     const queryClient = useQueryClient()
     const goBack = useAppGoBack()
     const filesPanel = useSessionFilesPanel()
+    const { conciseChatMode } = useConciseChatMode()
     const { sessionId } = useParams({ from: '/sessions/$sessionId/files' })
     const search = useSearch({ from: '/sessions/$sessionId/files' })
     const { session } = useSession(api, sessionId)
@@ -435,10 +362,9 @@ export default function FilesPage() {
         [directorySort, locale, searchResults.files]
     )
 
-    const handleOpenFile = useCallback((path: string, staged?: boolean) => {
+    const handleOpenFile = useCallback((path: string) => {
         const fileSearch = {
             path: encodeBase64(path),
-            ...(staged !== undefined ? { staged } : {}),
             ...(activeTab === 'directories' ? { tab: 'directories' as const } : {}),
             ...(searchQuery ? { query: searchQuery } : {}),
         }
@@ -491,6 +417,8 @@ export default function FilesPage() {
         }
 
         void refetchGit()
+        void queryClient.invalidateQueries({ queryKey: ['git-file-diff', sessionId] })
+        void queryClient.invalidateQueries({ queryKey: ['session-file', sessionId] })
     }, [activeTab, queryClient, refetchGit, searchQuery, sessionId])
 
     const handleTabChange = useCallback((nextTab: FilesTab) => {
@@ -556,6 +484,7 @@ export default function FilesPage() {
                 onBack={goBack}
                 onToggleFiles={session.metadata?.path ? handleToggleFiles : undefined}
                 filesActive={true}
+                conciseViewActive={conciseChatMode}
                 onToggleOutline={handleToggleOutline}
                 outlineActive={false}
                 api={api}
@@ -576,9 +505,32 @@ export default function FilesPage() {
             />
             )}
 
-            <div className="bg-[var(--app-bg)]">
-                <div className="mx-auto flex w-full max-w-content items-center gap-2 border-b border-[var(--app-border)] p-3">
-                    <div className="relative min-w-0 flex-1">
+            <div className="shrink-0 border-b border-[var(--app-border)] bg-[var(--app-bg)]">
+                <div className="mx-auto flex w-full max-w-content flex-wrap items-center gap-2 px-3 py-2 sm:flex-nowrap">
+                    <div role="tablist" className="flex shrink-0 items-center rounded-md bg-[var(--app-subtle-bg)] p-0.5">
+                        {(['changes', 'directories'] as const).map(tab => (
+                            <button
+                                key={tab}
+                                type="button"
+                                role="tab"
+                                aria-selected={activeTab === tab}
+                                onClick={() => handleTabChange(tab)}
+                                className={`h-8 rounded px-3 text-sm font-medium transition-colors ${activeTab === tab ? 'bg-[var(--app-bg)] text-[var(--app-fg)] shadow-sm' : 'text-[var(--app-hint)] hover:text-[var(--app-fg)]'}`}
+                            >
+                                {t(tab === 'changes' ? 'files.tab.changes' : 'files.tab.directories')}
+                            </button>
+                        ))}
+                    </div>
+                    {gitStatus ? (
+                        <div
+                            className="flex min-w-0 max-w-40 items-center gap-1.5 text-xs text-[var(--app-hint)]"
+                            title={`${branchLabel} · ${t('files.branch.summary', { staged: gitStatus.totalStaged, unstaged: gitStatus.totalUnstaged })}`}
+                        >
+                            <GitBranchIcon className="shrink-0" />
+                            <span className="truncate">{branchLabel}</span>
+                        </div>
+                    ) : null}
+                    <div className="relative min-w-0 flex-1 basis-[calc(100%-3rem)] sm:basis-40">
                         <SearchIcon className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--app-hint)]" />
                         <input
                             value={searchQuery}
@@ -618,56 +570,11 @@ export default function FilesPage() {
                 </div>
             </div>
 
-            <div className="bg-[var(--app-bg)] border-b border-[var(--app-divider)]" role="tablist">
-                <div className="mx-auto w-full max-w-content grid grid-cols-2">
-                    <button
-                        type="button"
-                        role="tab"
-                        aria-selected={activeTab === 'changes'}
-                        onClick={() => handleTabChange('changes')}
-                        className={`relative py-3 text-center text-sm font-semibold transition-colors hover:bg-[var(--app-subtle-bg)] ${activeTab === 'changes' ? 'text-[var(--app-fg)]' : 'text-[var(--app-hint)]'}`}
-                    >
-                        {t('files.tab.changes')}
-                        <span
-                            className={`absolute bottom-0 left-1/2 h-0.5 w-10 -translate-x-1/2 rounded-full ${activeTab === 'changes' ? 'bg-[var(--app-link)]' : 'bg-transparent'}`}
-                        />
-                    </button>
-                    <button
-                        type="button"
-                        role="tab"
-                        aria-selected={activeTab === 'directories'}
-                        onClick={() => handleTabChange('directories')}
-                        className={`relative py-3 text-center text-sm font-semibold transition-colors hover:bg-[var(--app-subtle-bg)] ${activeTab === 'directories' ? 'text-[var(--app-fg)]' : 'text-[var(--app-hint)]'}`}
-                    >
-                        {t('files.tab.directories')}
-                        <span
-                            className={`absolute bottom-0 left-1/2 h-0.5 w-10 -translate-x-1/2 rounded-full ${activeTab === 'directories' ? 'bg-[var(--app-link)]' : 'bg-transparent'}`}
-                        />
-                    </button>
-                </div>
-            </div>
-
-            {!gitLoading && gitStatus && !searchQuery && activeTab === 'changes' ? (
-                <div className="bg-[var(--app-bg)]">
-                    <div className="mx-auto w-full max-w-content px-3 py-2 border-b border-[var(--app-divider)]">
-                        <div className="flex items-center gap-2 text-sm">
-                            <GitBranchIcon className="text-[var(--app-hint)]" />
-                            <span className="font-semibold">{branchLabel}</span>
-                        </div>
-                        <div className="text-xs text-[var(--app-hint)]">
-                            {t('files.branch.summary', {
-                                staged: gitStatus.totalStaged,
-                                unstaged: gitStatus.totalUnstaged,
-                            })}
-                        </div>
-                    </div>
-                </div>
-            ) : null}
-
             <div
                 ref={scrollRef}
                 data-hapi-session-files-scroll="true"
                 className="app-scroll-y flex-1 min-h-0"
+                style={{ touchAction: activeTab === 'changes' && !shouldSearch ? 'pan-x pan-y' : undefined }}
             >
                 <div className="mx-auto w-full max-w-content">
                     {showGitErrorBanner && activeTab === 'changes' ? (
@@ -714,38 +621,15 @@ export default function FilesPage() {
                         <FileListSkeleton label={t('loading.git')} />
                     ) : (
                         <div>
-                            {gitStatus?.stagedFiles.length ? (
-                                <div>
-                                    <div className="border-b border-[var(--app-divider)] bg-[var(--app-bg)] px-3 py-2 text-xs font-semibold text-[var(--app-git-staged-color)]">
-                                        {t('files.changes.section.staged', { n: gitStatus.stagedFiles.length })}
-                                    </div>
-                                    {gitStatus.stagedFiles.map((file, index) => (
-                                        <GitFileRow
-                                            key={`staged-${file.fullPath}-${index}`}
-                                            file={file}
-                                            onOpen={() => handleOpenFile(file.fullPath, file.isStaged)}
-                                            onOpenMenu={(point) => openFileMenu(file.fullPath, point)}
-                                            showDivider={index < gitStatus.stagedFiles.length - 1 || gitStatus.unstagedFiles.length > 0}
-                                        />
-                                    ))}
-                                </div>
-                            ) : null}
-
-                            {gitStatus?.unstagedFiles.length ? (
-                                <div>
-                                    <div className="border-b border-[var(--app-divider)] bg-[var(--app-bg)] px-3 py-2 text-xs font-semibold text-[var(--app-git-unstaged-color)]">
-                                        {t('files.changes.section.unstaged', { n: gitStatus.unstagedFiles.length })}
-                                    </div>
-                                    {gitStatus.unstagedFiles.map((file, index) => (
-                                        <GitFileRow
-                                            key={`unstaged-${file.fullPath}-${index}`}
-                                            file={file}
-                                            onOpen={() => handleOpenFile(file.fullPath, file.isStaged)}
-                                            onOpenMenu={(point) => openFileMenu(file.fullPath, point)}
-                                            showDivider={index < gitStatus.unstagedFiles.length - 1}
-                                        />
-                                    ))}
-                                </div>
+                            {gitStatus ? (
+                                <GitChanges
+                                    key={sessionId}
+                                    api={api}
+                                    sessionId={sessionId}
+                                    status={gitStatus}
+                                    onOpenFile={handleOpenFile}
+                                    onOpenMenu={openFileMenu}
+                                />
                             ) : null}
 
                             {!gitStatus ? (

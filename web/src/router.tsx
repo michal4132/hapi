@@ -1393,7 +1393,6 @@ const sessionTerminalRoute = createRoute({
 
 type SessionFileSearch = {
     path: string
-    staged?: boolean
     tab?: 'changes' | 'directories'
     query?: string
     origin?: 'chat'
@@ -1404,12 +1403,6 @@ const sessionFileRoute = createRoute({
     path: 'file',
     validateSearch: (search: Record<string, unknown>): SessionFileSearch => {
         const path = typeof search.path === 'string' ? search.path : ''
-        const staged = search.staged === true || search.staged === 'true'
-            ? true
-            : search.staged === false || search.staged === 'false'
-                ? false
-                : undefined
-
         const tabValue = typeof search.tab === 'string' ? search.tab : undefined
         const tab = tabValue === 'directories'
             ? 'directories'
@@ -1422,9 +1415,6 @@ const sessionFileRoute = createRoute({
         const origin = search.origin === 'chat' ? 'chat' : undefined
 
         const result: SessionFileSearch = { path }
-        if (staged !== undefined) {
-            result.staged = staged
-        }
         if (tab !== undefined) {
             result.tab = tab
         }

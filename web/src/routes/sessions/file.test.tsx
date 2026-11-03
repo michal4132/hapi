@@ -10,6 +10,7 @@ const goBackMock = vi.fn()
 const copyMock = vi.hoisted(() => vi.fn())
 const getGitDiffFileMock = vi.hoisted(() => vi.fn())
 const readSessionFileMock = vi.hoisted(() => vi.fn())
+const routeSearch = vi.hoisted(() => ({ path: '' }))
 
 const sampleMarkdown = '# Heading\n\n| Col A | Col B |\n| --- | --- |\n| one | two |'
 const filePath = 'docs/README.md'
@@ -20,10 +21,7 @@ const fileModified = 1_784_175_060_000
 
 vi.mock('@tanstack/react-router', () => ({
     useParams: () => ({ sessionId: 'session-1' }),
-    useSearch: () => ({
-        path: encodedPath,
-        staged: undefined,
-    }),
+    useSearch: () => routeSearch,
 }))
 
 vi.mock('@/lib/app-context', () => ({
@@ -75,6 +73,7 @@ function renderWithProviders() {
 describe('FilePage markdown preview', () => {
     beforeEach(() => {
         vi.clearAllMocks()
+        routeSearch.path = encodedPath
         getGitDiffFileMock.mockResolvedValue({ success: true, stdout: '' })
         readSessionFileMock.mockResolvedValue({
             success: true,
@@ -84,6 +83,43 @@ describe('FilePage markdown preview', () => {
         })
         window.localStorage.clear()
         window.sessionStorage.clear()
+    })
+
+    it('opens file content without requesting or waiting for a Git diff', async () => {
+        getGitDiffFileMock.mockImplementation(() => new Promise(() => {}))
+        renderWithProviders()
+
+        expect(await screen.findByTestId('markdown-preview')).toHaveTextContent('# Heading')
+        expect(readSessionFileMock).toHaveBeenCalledWith('session-1', filePath)
+        expect(getGitDiffFileMock).not.toHaveBeenCalled()
+        expect(screen.queryByRole('button', { name: 'Diff' })).not.toBeInTheDocument()
+        expect(screen.queryByRole('button', { name: 'File' })).not.toBeInTheDocument()
+    })
+
+    it('shows whitespace in source while copying the original content', async () => {
+        localStorage.setItem('hapi-show-whitespace', '1')
+        const source = ' \tvalue  \n'
+        routeSearch.path = encodeBase64('source.txt')
+        readSessionFileMock.mockResolvedValue({ success: true, content: encodeBase64(source) })
+        const { container } = renderWithProviders()
+        await screen.findByRole('code')
+        expect(screen.queryByRole('button', { name: /whitespace/i })).not.toBeInTheDocument()
+        expect(container.querySelector('[data-whitespace="tab"]')?.textContent).toBe('\t')
+        expect(container.querySelector('code')?.textContent).toBe(source)
+        fireEvent.click(screen.getByRole('button', { name: 'Copy file content' }))
+        expect(copyMock).toHaveBeenCalledWith(source)
+    })
+
+    it('opens source files directly even when they have Git changes', async () => {
+        routeSearch.path = encodeBase64('src/example.ts')
+        getGitDiffFileMock.mockResolvedValue({ success: true, stdout: '@@ -1 +1 @@\n-before\n+after\n' })
+        readSessionFileMock.mockResolvedValue({ success: true, content: encodeBase64('export const value = 42\n') })
+        renderWithProviders()
+
+        expect(await screen.findByRole('code')).toHaveTextContent('export const value = 42')
+        expect(getGitDiffFileMock).not.toHaveBeenCalled()
+        expect(screen.queryByRole('button', { name: 'Diff' })).not.toBeInTheDocument()
+        expect(screen.queryByRole('button', { name: 'Preview' })).not.toBeInTheDocument()
     })
 
     it('renders markdown preview by default and toggles to source', async () => {
@@ -124,8 +160,8 @@ describe('FilePage markdown preview', () => {
 
     it('collapses long preview errors until clicked', async () => {
         const tail = 'FULL ERROR TAIL'
-        const longError = `Command failed: git diff --no-ext-diff -- TASKS.md ${'diagnostic '.repeat(30)}${tail}`
-        getGitDiffFileMock.mockResolvedValue({ success: false, error: longError })
+        const longError = `Failed to read file: TASKS.md ${'diagnostic '.repeat(30)}${tail}`
+        readSessionFileMock.mockResolvedValue({ success: false, error: longError })
 
         renderWithProviders()
 
@@ -144,6 +180,15 @@ describe('FilePage markdown preview', () => {
         expect(errorToggle).not.toHaveTextContent(tail)
     })
 
+    it('shows file request failures instead of an empty file', async () => {
+        readSessionFileMock.mockRejectedValue(new Error('Agent offline'))
+        renderWithProviders()
+
+        expect(await screen.findByRole('alert')).toHaveTextContent('Agent offline')
+        expect(screen.queryByText('File is empty.')).not.toBeInTheDocument()
+        expect(getGitDiffFileMock).not.toHaveBeenCalled()
+    })
+
     it('uses the shared code-wrap preference for the source preview', async () => {
         window.localStorage.setItem('hapi-code-wrap', '1')
         renderWithProviders()
@@ -158,14 +203,14 @@ describe('FilePage markdown preview', () => {
         })
         const sourceCode = screen.getByRole('code')
         const sourcePre = sourceCode.closest('pre')
-        const wrapToggle = screen.getByRole('button', { pressed: true })
+        const wrapToggle = screen.getByRole('button', { name: 'Disable word wrap', pressed: true })
 
         expect(wrapToggle).toBeInTheDocument()
         expect(sourcePre).toHaveStyle({ whiteSpace: 'pre-wrap', wordBreak: 'break-word' })
 
         fireEvent.click(wrapToggle)
 
-        expect(screen.getByRole('button', { pressed: false })).toBeInTheDocument()
+        expect(screen.getByRole('button', { name: 'Enable word wrap', pressed: false })).toBeInTheDocument()
         expect(sourcePre).toHaveStyle({ whiteSpace: 'pre' })
         expect(window.localStorage.getItem('hapi-code-wrap')).toBeNull()
     })

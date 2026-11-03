@@ -1,0 +1,14 @@
+/* Inline spans retain native space widths, tab stops, and wrapping behavior. */
+[data-whitespace] {
+    background-repeat: no-repeat;
+    background-position: left center;
+    background-size: 1ch 1em;
+}
+
+[data-whitespace='space'] {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 16'%3E%3Ccircle cx='5' cy='8' r='1' fill='%23888'/%3E%3C/svg%3E");
+}
+
+[data-whitespace='tab'] {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 16'%3E%3Cpath d='M1 8h7M5 5l3 3-3 3' fill='none' stroke='%23888' stroke-width='1'/%3E%3C/svg%3E");
+}

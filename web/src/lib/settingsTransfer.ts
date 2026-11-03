@@ -20,6 +20,7 @@ export const SETTINGS_STORAGE_KEYS: readonly string[] = [
     'hapi-terminal-font-size',
     'hapi-lang',
     'hapi-code-wrap',
+    'hapi-show-whitespace',
     'hapi-tool-card-display-mode',
     'hapi-tool-grouping-mode', // legacy fallbacks, still read when the key above is unset
     'hapi-terminal-tool-display-mode',

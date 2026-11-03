@@ -1,3 +1,5 @@
+import { Whitespace } from '@/components/Whitespace'
+import { useShowWhitespace } from '@/hooks/useShowWhitespace'
 import { diffLines } from 'diff'
 import type { CSSProperties } from 'react'
 import { useMemo } from 'react'
@@ -186,6 +188,7 @@ function DiffInlineView(props: {
 }) {
     const diff = useMemo(() => diffLines(props.oldString, props.newString), [props.oldString, props.newString])
     const { codeWrap } = useCodeWrap()
+    const { showWhitespace } = useShowWhitespace()
     const isComfortable = props.size === 'comfortable'
     const lineNumberWidth = Math.max(
         String(countLines(props.oldString)).length,
@@ -242,7 +245,7 @@ function DiffInlineView(props: {
                                             codeWrap ? 'min-w-0 whitespace-pre-wrap break-words' : 'whitespace-pre'
                                         )}>
                                             <span className="mr-2 inline-block w-3 text-[var(--app-hint)]/90">{prefix}</span>
-                                            <span>{line}</span>
+                                            <span><Whitespace enabled={showWhitespace}>{line}</Whitespace></span>
                                         </div>
                                     </div>
                                 )

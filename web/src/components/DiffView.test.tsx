@@ -10,6 +10,18 @@ describe('DiffView', () => {
         window.localStorage.clear()
     })
 
+    it('uses the saved whitespace preference without a per-view toggle', () => {
+        localStorage.setItem('hapi-show-whitespace', '1')
+        const { container } = render(
+            <I18nProvider>
+                <DiffView oldString="" newString={' \tvalue  \n'} variant="inline" />
+            </I18nProvider>
+        )
+        expect(container.querySelectorAll('[data-whitespace="space"]')).toHaveLength(3)
+        expect(container.querySelector('[data-whitespace="tab"]')?.textContent).toBe('\t')
+        expect(screen.queryByRole('button', { name: /whitespace/i })).not.toBeInTheDocument()
+    })
+
     it('counts blank-line additions and removals in diff stats', () => {
         render(
             <I18nProvider>
@@ -86,9 +98,9 @@ describe('DiffView', () => {
         )
 
         expect(container.querySelector('.whitespace-pre:not(.whitespace-pre-wrap)')).not.toBeNull()
-        const wrapToggle = screen.getByRole('button', { pressed: false })
+        const wrapToggle = screen.getByRole('button', { name: 'Enable word wrap', pressed: false })
         fireEvent.click(wrapToggle)
-        expect(screen.getByRole('button', { pressed: true })).toBeInTheDocument()
+        expect(screen.getByRole('button', { name: 'Disable word wrap', pressed: true })).toBeInTheDocument()
         expect(container.querySelector('.whitespace-pre-wrap')).not.toBeNull()
     })
 
@@ -118,7 +130,7 @@ describe('DiffView', () => {
 
         fireEvent.click(screen.getByRole('button', { name: 'Open diff for example.ts' }))
         const dialog = screen.getByRole('dialog')
-        expect(within(dialog).getByRole('button', { pressed: false })).toBeInTheDocument()
+        expect(within(dialog).getByRole('button', { name: 'Enable word wrap', pressed: false })).toBeInTheDocument()
         fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
         await waitFor(() => {
             expect(screen.getByRole('button', { name: 'Open diff for example.ts' })).toHaveFocus()

@@ -43,7 +43,6 @@ describe('getSessionFilesBackSearch', () => {
     it('preserves the directory tab and file search query', () => {
         expect(getSessionFilesBackSearch({
             path: 'encoded-path',
-            staged: false,
             tab: 'directories',
             query: '感',
         })).toEqual({

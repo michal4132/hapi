@@ -129,8 +129,8 @@ function ConciseViewIcon(props: { className?: string }) {
 function headerToggleClass(active: boolean): string {
     return `flex h-8 w-8 items-center justify-center rounded-full transition-colors ${
         active
-            ? 'bg-[var(--app-button)] text-[var(--app-button-text)] hover:opacity-90'
-            : 'text-[var(--app-hint)] hover:bg-[var(--app-secondary-bg)] hover:text-[var(--app-fg)]'
+            ? 'bg-[var(--app-button)] text-[var(--app-button-text)] enabled:hover:opacity-90'
+            : 'text-[var(--app-hint)] enabled:hover:bg-[var(--app-secondary-bg)] enabled:hover:text-[var(--app-fg)]'
     }`
 }
 
@@ -179,6 +179,7 @@ export function SessionHeader(props: {
     onToggleOutline?: () => void
     outlineActive?: boolean
     onToggleConciseView?: () => void
+    /** Supplying only the state keeps the control visible but disabled. */
     conciseViewActive?: boolean
     onToggleTerminal?: () => void
     terminalActive?: boolean
@@ -548,11 +549,12 @@ export function SessionHeader(props: {
                         </button>
                     ) : null}
 
-                    {props.onToggleConciseView ? (
+                    {props.conciseViewActive !== undefined || props.onToggleConciseView ? (
                         <button
                             type="button"
                             onClick={props.onToggleConciseView}
-                            className={headerToggleClass(props.conciseViewActive ?? false)}
+                            disabled={!props.onToggleConciseView}
+                            className={`${headerToggleClass(props.conciseViewActive ?? false)} disabled:cursor-default disabled:opacity-50`}
                             title={props.conciseViewActive ? t('session.conciseView.disable') : t('session.conciseView.enable')}
                             aria-label={props.conciseViewActive ? t('session.conciseView.disable') : t('session.conciseView.enable')}
                             aria-pressed={props.conciseViewActive ?? false}
