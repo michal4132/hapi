@@ -43,15 +43,28 @@ const originalScrollTo = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 
 const originalScrollIntoView = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView')
 const originalResizeObserver = Object.getOwnPropertyDescriptor(globalThis, 'ResizeObserver')
 let resizeCallbacks: Array<() => void> = []
+let resizeObservers: TestResizeObserver[] = []
 
 class TestResizeObserver {
+    readonly targets = new Set<Element>()
+    readonly notify: () => void
+
     constructor(callback: ResizeObserverCallback) {
-        resizeCallbacks.push(() => callback([], this as unknown as ResizeObserver))
+        this.notify = () => callback([], this as unknown as ResizeObserver)
+        resizeCallbacks.push(this.notify)
+        resizeObservers.push(this)
     }
 
-    observe() {}
+    observe(target: Element) { this.targets.add(target) }
+    disconnect() { this.targets.clear() }
+}
 
-    disconnect() {}
+function resize(target: Element) {
+    act(() => {
+        for (const observer of resizeObservers) {
+            if (observer.targets.has(target)) observer.notify()
+        }
+    })
 }
 
 function renderThread(
@@ -116,6 +129,7 @@ function renderThread(
 beforeEach(() => {
     vi.useFakeTimers()
     resizeCallbacks = []
+    resizeObservers = []
     Object.defineProperty(globalThis, 'ResizeObserver', {
         configurable: true,
         value: TestResizeObserver
@@ -513,6 +527,116 @@ describe('cached re-entry first frame', () => {
             vi.advanceTimersByTime(0)
         })
         expect(viewport.scrollTop).toBe(702)
+    })
+})
+
+describe('keyboard viewport resizing', () => {
+    it('keeps the latest message visible immediately without waiting for new content', () => {
+        const { viewport } = renderThread()
+        act(() => { vi.advanceTimersByTime(1_800) })
+        expect(viewport.scrollTop).toBe(702)
+        Object.defineProperty(viewport, 'clientHeight', { configurable: true, value: 134 })
+        resize(viewport)
+        expect(viewport.scrollTop).toBe(1098)
+        Object.defineProperty(viewport, 'clientHeight', { configurable: true, value: 530 })
+        resize(viewport)
+        expect(viewport.scrollTop).toBe(702)
+    })
+
+    it.each(['before', 'after'] as const)('keeps following when iOS pans upward %s the resize observer', (order) => {
+        const { container, viewport, onViewModeChange } = renderThread()
+        act(() => { vi.advanceTimersByTime(1_800) })
+        const composer = document.createElement('textarea')
+        composer.dataset.testid = 'rich-composer-input'
+        container.appendChild(composer)
+        composer.focus()
+        Object.defineProperty(viewport, 'clientHeight', { configurable: true, value: 134 })
+        if (order === 'after') resize(viewport)
+        viewport.scrollTop -= 396
+        fireEvent.scroll(viewport)
+        resize(viewport)
+        expect(viewport.scrollTop).toBe(1098)
+        expect(onViewModeChange).not.toHaveBeenCalledWith('history')
+    })
+
+    it('keeps the tail when focus pans the chat before the viewport shrinks', () => {
+        const { container, viewport, onViewModeChange } = renderThread()
+        act(() => { vi.advanceTimersByTime(1_800) })
+        const composer = document.createElement('textarea')
+        composer.dataset.testid = 'rich-composer-input'
+        container.appendChild(composer)
+        composer.focus()
+        viewport.scrollTop -= 396
+        fireEvent.scroll(viewport)
+        expect(viewport.scrollTop).toBe(702)
+        Object.defineProperty(viewport, 'clientHeight', { configurable: true, value: 134 })
+        resize(viewport)
+        expect(viewport.scrollTop).toBe(1098)
+        expect(onViewModeChange).not.toHaveBeenCalledWith('history')
+    })
+
+    it('clears prior touch momentum intent when focusing the composer', () => {
+        const { container, viewport, onViewModeChange } = renderThread()
+        act(() => { vi.advanceTimersByTime(1_800) })
+        const pointerDown = new Event('pointerdown', { bubbles: true })
+        Object.defineProperties(pointerDown, {
+            button: { value: 0 },
+            pointerType: { value: 'touch' }
+        })
+        fireEvent(viewport, pointerDown)
+        const pointerCancel = new Event('pointercancel', { bubbles: true })
+        Object.defineProperty(pointerCancel, 'pointerType', { value: 'touch' })
+        fireEvent(viewport, pointerCancel)
+        const composer = document.createElement('textarea')
+        composer.dataset.testid = 'rich-composer-input'
+        container.appendChild(composer)
+        composer.focus()
+        viewport.scrollTop -= 396
+        fireEvent.scroll(viewport)
+        Object.defineProperty(viewport, 'clientHeight', { configurable: true, value: 134 })
+        resize(viewport)
+        expect(viewport.scrollTop).toBe(1098)
+        expect(onViewModeChange).not.toHaveBeenCalledWith('history')
+    })
+
+    it.each(['wheel', 'touch'])('still allows an explicit %s gesture while the composer is focused', (gesture) => {
+        const { container, viewport, onViewModeChange } = renderThread()
+        act(() => { vi.advanceTimersByTime(1_800) })
+        const composer = document.createElement('textarea')
+        composer.dataset.testid = 'rich-composer-input'
+        container.appendChild(composer)
+        composer.focus()
+        if (gesture === 'wheel') {
+            fireEvent.wheel(viewport, { deltaY: -100 })
+        } else {
+            const pointerDown = new Event('pointerdown', { bubbles: true })
+            Object.defineProperties(pointerDown, {
+                button: { value: 0 },
+                pointerType: { value: 'touch' }
+            })
+            fireEvent(viewport, pointerDown)
+        }
+        viewport.scrollTop = 400
+        fireEvent.scroll(viewport)
+        Object.defineProperty(viewport, 'clientHeight', { configurable: true, value: 134 })
+        resize(viewport)
+        expect(viewport.scrollTop).toBe(400)
+        expect(onViewModeChange).toHaveBeenLastCalledWith('history')
+    })
+
+    it('does not force a reader of older messages back to the latest message', () => {
+        const { container, viewport, onViewModeChange } = renderThread()
+        act(() => { vi.advanceTimersByTime(1_800) })
+        viewport.scrollTop = 400
+        fireEvent.scroll(viewport)
+        expect(onViewModeChange).toHaveBeenLastCalledWith('history')
+        const composer = document.createElement('textarea')
+        composer.dataset.testid = 'rich-composer-input'
+        container.appendChild(composer)
+        composer.focus()
+        Object.defineProperty(viewport, 'clientHeight', { configurable: true, value: 134 })
+        resize(viewport)
+        expect(viewport.scrollTop).toBe(400)
     })
 })
 

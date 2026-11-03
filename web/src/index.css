@@ -328,11 +328,41 @@ body {
     height: 100%;
 }
 
+/* WebKit samples fixed elements at the top edge to decide whether to apply
+ * its native scroll-edge blur. An empty text-clipped background provides the
+ * theme color without painting over controls or changing layout. Keep this
+ * above the 10px sampling threshold; opacity:0/display:none defeats sampling.
+ * https://zenn.dev/uakihir0/articles/260920-ios27-pwa-blur */
+.ios-pwa-status-strip {
+    display: none;
+}
+
+@media (display-mode: standalone) {
+    @supports (-webkit-touch-callout: none) {
+        .ios-pwa-status-strip {
+            display: block;
+            position: fixed;
+            top: 0;
+            left: 0;
+            right: 0;
+            height: 11px;
+            z-index: 2147483647;
+            pointer-events: none;
+            background-color: var(--app-bg);
+            -webkit-background-clip: text;
+            background-clip: text;
+        }
+    }
+}
+
 /* Chat viewports own vertical scrolling; keep transiently oversized messages
  * from creating a second document scrollbar without locking non-chat routes. */
 html:has(.chat-scroll-y),
 html:has(.chat-scroll-y) body,
-html:has(.chat-scroll-y) #root {
+html:has(.chat-scroll-y) #root,
+html:has([data-viewport-scroll-owner]),
+html:has([data-viewport-scroll-owner]) body,
+html:has([data-viewport-scroll-owner]) #root {
     overflow: hidden;
 }
 

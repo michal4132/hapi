@@ -1446,26 +1446,16 @@ export function HappyThread(props: {
                 return
             }
 
-            // Scroll position is the source of truth. The loader controller
-            // decides whether this demand may start a request; programmatic
-            // scroll events cannot bypass backoff or a paused coverage run.
-            if (needsCoverage) {
-                // A search jump owns the viewport while its historical window
-                // is being displayed. Keep automatic resize/scroll events from
-                // changing that window, but preserve an explicit user gesture.
-                if (explicitUpwardIntent || !searchTargetHistoryLockRef.current) {
-                    void requestOlderRef.current(explicitUpwardIntent ? 'user' : 'coverage')
-                }
-            }
-
-            // Content growth and viewport resizes (mobile keyboard) move the
-            // tail without any user gesture. While tail-follow is active, treat
-            // a non-upward scroll as layout churn and re-pin to the newest
-            // message instead of silently dropping out of tail mode.
+            // iOS can pan the chat upward to reveal the focused composer,
+            // before or after the keyboard resizes the viewport. That is not
+            // history browsing: retain tail-follow unless a scroll gesture
+            // explains the movement. Readers already in history stay there.
+            const composerFocused = document.activeElement instanceof HTMLElement
+                && document.activeElement.closest('[data-testid="rich-composer-input"]') !== null
             if (
                 autoScrollEnabledRef.current
                 && !searchTargetHistoryLockRef.current
-                && !intent.isScrollingUp
+                && (!intent.isScrollingUp || (composerFocused && !hadExplicitUpwardIntent))
                 && !tailScrollInProgressRef.current
                 && !hasBlockingScrollRestore()
             ) {
@@ -1477,6 +1467,13 @@ export function HappyThread(props: {
                     lastScrollTopRef.current = viewport.scrollTop
                 }
                 return
+            }
+
+            // Scroll position is the source of truth. The loader controller
+            // decides whether this demand may start a request; programmatic
+            // scroll events cannot bypass backoff or a paused coverage run.
+            if (needsCoverage && (explicitUpwardIntent || !searchTargetHistoryLockRef.current)) {
+                void requestOlderRef.current(explicitUpwardIntent ? 'user' : 'coverage')
             }
 
             if (intent.isScrollingUp && intent.distanceFromBottom > MANUAL_SCROLL_EPSILON_PX) {
@@ -1602,6 +1599,17 @@ export function HappyThread(props: {
             pointerResumeLatched = false
         }
 
+        const handleComposerFocus = (event: FocusEvent) => {
+            if (!(event.target instanceof HTMLElement)
+                || !event.target.closest('[data-testid="rich-composer-input"]')) return
+            // A completed touch scroll can retain momentum intent. Starting
+            // a new composer interaction must not attribute keyboard pan to it.
+            clearPointerIntent()
+            keyboardResumeActive = false
+            wheelIntentUntil = 0
+            wheelLatched = false
+        }
+
         const handlePointerCancel = (event: PointerEvent) => {
             if (isNestedScrollEvent(event)) return
             const hadActivePointer = pointerResumeActive
@@ -1719,6 +1727,7 @@ export function HappyThread(props: {
         window.addEventListener('pointerup', clearPointerIntent, { passive: true })
         window.addEventListener('mouseup', clearPointerIntent, { passive: true })
         window.addEventListener('pointercancel', handlePointerCancel, { passive: true })
+        window.addEventListener('focusin', handleComposerFocus)
         window.addEventListener('blur', clearPointerIntent)
         window.addEventListener('blur', clearKeyboardIntent)
         return () => {
@@ -1737,6 +1746,7 @@ export function HappyThread(props: {
             window.removeEventListener('pointerup', clearPointerIntent)
             window.removeEventListener('mouseup', clearPointerIntent)
             window.removeEventListener('pointercancel', handlePointerCancel)
+            window.removeEventListener('focusin', handleComposerFocus)
             window.removeEventListener('blur', clearPointerIntent)
             window.removeEventListener('blur', clearKeyboardIntent)
         }
@@ -2688,6 +2698,9 @@ export function HappyThread(props: {
             }
         })
         observer.observe(content)
+        // Opening the mobile keyboard shrinks the viewport without changing
+        // message content. Re-pin immediately instead of waiting for new output.
+        if (viewportRef.current) observer.observe(viewportRef.current)
         return () => observer.disconnect()
     }, [
         scrollToBottomInstant,
