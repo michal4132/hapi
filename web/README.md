@@ -59,6 +59,18 @@ See `src/router.tsx` for route definitions.
 - `/settings/usage` - Cache-aware token usage dashboard for the hub owner.
 - `/settings/about` - Application links and version information.
 
+## Screen navigation
+
+Back arrows and browser/PWA Back follow parent screens: file → Files → chat →
+sessions, or nested settings → parent settings. Files opened from chat return
+straight to chat. File-browser tab/search context is retained.
+
+`src/lib/screenHistory.ts` keeps browser history as a screen hierarchy. Sibling
+session/file selections and query edits replace the current entry; direct links
+seed parent entries once. Returning to a parent traverses existing entries, so
+mixing arrows and native Back does not reopen the child. Image-preview Back
+blockers still run, and Back at the session list can leave the app normally.
+
 ## Features
 
 ### Session list (`src/components/SessionList.tsx`)

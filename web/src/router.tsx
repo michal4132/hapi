@@ -3,6 +3,7 @@ import { NativeAppPromoButton, NativeAppPromoSheet } from '@/components/NativeAp
 import { useQueryClient } from '@tanstack/react-query'
 import {
     Outlet,
+    createBrowserHistory,
     createRootRoute,
     createRoute,
     createRouter,
@@ -14,6 +15,7 @@ import {
     useRouter,
     useSearch,
 } from '@tanstack/react-router'
+import { createScreenHistory } from '@/lib/screenHistory'
 import { getScrollRestorationKey } from '@/lib/scrollRestorationKey'
 import {
     getSessionListSelectionNavigation,
@@ -1599,7 +1601,7 @@ function normalizeRouterBasepath(baseUrl: string): string {
 export function createAppRouter(history?: RouterHistory, basepath = normalizeRouterBasepath(import.meta.env.BASE_URL)) {
     return createRouter({
         routeTree,
-        history,
+        history: createScreenHistory(history ?? createBrowserHistory()),
         basepath,
         scrollRestoration: true,
         getScrollRestorationKey,
