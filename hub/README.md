@@ -261,10 +261,12 @@ Ordinary web/native session updates use SSE, not the CLI Socket.IO namespace.
 
 ### Terminal events (web to hub, `/terminal`)
 
-- `terminal:create` - Open terminal for session.
+- `terminal:create` - Attach to the session’s runner-owned shell; `takeover: true` explicitly transfers control from another browser. Inactive agent sessions are supported while the runner is available.
 - `terminal:write` - Send input.
 - `terminal:resize` - Resize dimensions.
-- `terminal:close` - Close terminal.
+- `terminal:close` - Explicitly end the shell. Browser disconnect only detaches.
+- `terminal:replay` - Runner-provided recent output; the client resets its display before replay.
+- `terminal:occupied` - Another browser owns input; offer an explicit takeover action.
 - `agent-terminal:subscribe` / `agent-terminal:unsubscribe` - Attach/detach the wrapped agent's terminal stream.
 - `agent-terminal:input` / `agent-terminal:resize` - Interact with that terminal when supported.
 

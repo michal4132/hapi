@@ -6,6 +6,9 @@ import { CanvasAddon } from '@xterm/addon-canvas'
 import '@xterm/xterm/css/xterm.css'
 import { ensureBuiltinFontLoaded, getFontProvider } from '@/lib/terminalFont'
 import { getInitialTerminalFontSize } from '@/hooks/useTerminalFontSize'
+import { attachNativeTerminalScroll } from './nativeScroll'
+import { fitTerminal } from './fitTerminal'
+import './terminal.css'
 
 function resolveThemeColors(): { background: string; foreground: string; selectionBackground: string } {
     const styles = getComputedStyle(document.documentElement)
@@ -19,8 +22,12 @@ export function TerminalView(props: {
     onMount?: (terminal: Terminal) => void
     onResize?: (cols: number, rows: number) => void
     className?: string
-    disableStdin?: boolean
+    nativeScroll?: boolean
 }) {
+    const viewportRef = useRef<HTMLDivElement | null>(null)
+    const trackRef = useRef<HTMLDivElement | null>(null)
+    const nativeScrollRef = useRef(props.nativeScroll)
+    const nativeScrollCleanupRef = useRef<(() => void) | null>(null)
     const containerRef = useRef<HTMLDivElement | null>(null)
     const terminalRef = useRef<Terminal | null>(null)
     const onMountRef = useRef(props.onMount)
@@ -35,13 +42,15 @@ export function TerminalView(props: {
     }, [props.onResize])
 
     useEffect(() => {
-        const terminal = terminalRef.current
-        if (!terminal) return
-        terminal.options.disableStdin = props.disableStdin ?? false
-        if (props.disableStdin) {
-            terminal.blur()
+        nativeScrollRef.current = props.nativeScroll
+        nativeScrollCleanupRef.current?.()
+        nativeScrollCleanupRef.current = null
+        if (props.nativeScroll && terminalRef.current && viewportRef.current && trackRef.current && containerRef.current) {
+            nativeScrollCleanupRef.current = attachNativeTerminalScroll(
+                terminalRef.current, viewportRef.current, trackRef.current, containerRef.current,
+            )
         }
-    }, [props.disableStdin])
+    }, [props.nativeScroll])
 
     useEffect(() => {
         const container = containerRef.current
@@ -54,7 +63,6 @@ export function TerminalView(props: {
         const { background, foreground, selectionBackground } = resolveThemeColors()
         const terminal = new Terminal({
             cursorBlink: true,
-            disableStdin: props.disableStdin ?? false,
             fontFamily: fontProvider.getFontFamily(),
             fontSize,
             theme: {
@@ -75,11 +83,20 @@ export function TerminalView(props: {
         terminal.loadAddon(canvasAddon)
         terminal.open(container)
         terminalRef.current = terminal
+        if (nativeScrollRef.current && viewportRef.current && trackRef.current) {
+            nativeScrollCleanupRef.current = attachNativeTerminalScroll(
+                terminal, viewportRef.current, trackRef.current, container,
+            )
+        }
 
+        const fit = () => {
+            if (abortController.signal.aborted) return
+            fitTerminal(terminal, fitAddon, container, Boolean(nativeScrollRef.current))
+            onResizeRef.current?.(terminal.cols, terminal.rows)
+        }
         const observer = new ResizeObserver(() => {
             requestAnimationFrame(() => {
-                fitAddon.fit()
-                onResizeRef.current?.(terminal.cols, terminal.rows)
+                fit()
             })
         })
         observer.observe(container)
@@ -96,8 +113,7 @@ export function TerminalView(props: {
                     if (terminal.rows > 0) {
                         terminal.refresh(0, terminal.rows - 1)
                     }
-                    fitAddon.fit()
-                    onResizeRef.current?.(terminal.cols, terminal.rows)
+                    fit()
                 })
                 return
             }
@@ -106,8 +122,7 @@ export function TerminalView(props: {
             if (terminal.rows > 0) {
                 terminal.refresh(0, terminal.rows - 1)
             }
-            fitAddon.fit()
-            onResizeRef.current?.(terminal.cols, terminal.rows)
+            fit()
         }
 
         void ensureBuiltinFontLoaded().then(loaded => {
@@ -117,6 +132,8 @@ export function TerminalView(props: {
 
         // Cleanup on abort
         abortController.signal.addEventListener('abort', () => {
+            nativeScrollCleanupRef.current?.()
+            nativeScrollCleanupRef.current = null
             observer.disconnect()
             fitAddon.dispose()
             webLinksAddon.dispose()
@@ -126,8 +143,7 @@ export function TerminalView(props: {
         })
 
         requestAnimationFrame(() => {
-            fitAddon.fit()
-            onResizeRef.current?.(terminal.cols, terminal.rows)
+            fit()
         })
         onMountRef.current?.(terminal)
 
@@ -136,8 +152,12 @@ export function TerminalView(props: {
 
     return (
         <div
-            ref={containerRef}
-            className={`h-full w-full ${props.className ?? ''}`}
-        />
+            ref={viewportRef}
+            className={`h-full w-full ${props.nativeScroll ? 'terminal-native-scroll' : ''} ${props.className ?? ''}`}
+        >
+            <div ref={trackRef} className="h-full w-full">
+                <div ref={containerRef} className={`h-full w-full ${props.nativeScroll ? 'terminal-native-screen' : ''}`} />
+            </div>
+        </div>
     )
 }

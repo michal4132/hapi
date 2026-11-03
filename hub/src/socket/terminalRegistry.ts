@@ -3,16 +3,6 @@ export type TerminalRegistryEntry = {
     sessionId: string
     socketId: string
     cliSocketId: string
-    idleTimer: ReturnType<typeof setTimeout> | null
-}
-
-type TerminalRegistryOptions = {
-    idleTimeoutMs: number
-    onIdle?: (entry: TerminalRegistryEntry) => void
-    // Fired whenever an entry is genuinely removed (close / idle / CLI gone), but NOT on a same-id reconnect re-register, so per-terminal
-    // resources (e.g. the scrollback buffer) are released without wiping a
-    // reconnecting client's state.
-    onRemove?: (entry: TerminalRegistryEntry) => void
 }
 
 export class TerminalRegistry {
@@ -20,63 +10,40 @@ export class TerminalRegistry {
     private readonly terminalsBySocket = new Map<string, Set<string>>()
     private readonly terminalsBySession = new Map<string, Set<string>>()
     private readonly terminalsByCliSocket = new Map<string, Set<string>>()
-    private readonly idleTimeoutMs: number
-    private readonly onIdle?: (entry: TerminalRegistryEntry) => void
-    private readonly onRemove?: (entry: TerminalRegistryEntry) => void
-
-    constructor(options: TerminalRegistryOptions) {
-        this.idleTimeoutMs = options.idleTimeoutMs
-        this.onIdle = options.onIdle
-        this.onRemove = options.onRemove
-    }
 
     register(terminalId: string, sessionId: string, socketId: string, cliSocketId: string): TerminalRegistryEntry | null {
         const existing = this.terminals.get(terminalId)
         if (existing) {
-            if (existing.socketId === socketId) {
-                return existing
-            }
             if (existing.sessionId !== sessionId) {
                 return null
             }
-            // Same session, different socket — stale entry from a previous
-            // connection (e.g. socket reconnect in a PWA). Terminal IDs are
-            // client-generated UUIDs so cross-client collisions are not a
-            // realistic concern; clean up and re-register. Skip onRemove so the
-            // reconnecting client keeps its scrollback buffer.
-            this.remove(terminalId, false)
+            if (existing.socketId === socketId) {
+                return existing
+            }
+            // The handler has authorized reattachment or explicit takeover.
+            this.remove(terminalId)
         }
 
         const entry: TerminalRegistryEntry = {
             terminalId,
             sessionId,
             socketId,
-            cliSocketId,
-            idleTimer: null
+            cliSocketId
         }
 
         this.terminals.set(terminalId, entry)
         this.addToIndex(this.terminalsBySocket, socketId, terminalId)
         this.addToIndex(this.terminalsBySession, sessionId, terminalId)
         this.addToIndex(this.terminalsByCliSocket, cliSocketId, terminalId)
-        this.scheduleIdle(entry)
 
         return entry
-    }
-
-    markActivity(terminalId: string): void {
-        const entry = this.terminals.get(terminalId)
-        if (!entry) {
-            return
-        }
-        this.scheduleIdle(entry)
     }
 
     get(terminalId: string): TerminalRegistryEntry | null {
         return this.terminals.get(terminalId) ?? null
     }
 
-    remove(terminalId: string, fireOnRemove = true): TerminalRegistryEntry | null {
+    remove(terminalId: string): TerminalRegistryEntry | null {
         const entry = this.terminals.get(terminalId)
         if (!entry) {
             return null
@@ -86,12 +53,6 @@ export class TerminalRegistry {
         this.removeFromIndex(this.terminalsBySocket, entry.socketId, terminalId)
         this.removeFromIndex(this.terminalsBySession, entry.sessionId, terminalId)
         this.removeFromIndex(this.terminalsByCliSocket, entry.cliSocketId, terminalId)
-        if (entry.idleTimer) {
-            clearTimeout(entry.idleTimer)
-        }
-        if (fireOnRemove) {
-            this.onRemove?.(entry)
-        }
 
         return entry
     }
@@ -105,7 +66,15 @@ export class TerminalRegistry {
             .map((terminalId) => this.terminals.get(terminalId))
             .filter(Boolean) as TerminalRegistryEntry[]
         this.terminalsBySocket.delete(socketId)
+        for (const entry of entries) {
+            entry.socketId = ''
+        }
         return entries
+    }
+
+    removeBySession(sessionId: string): TerminalRegistryEntry[] {
+        const ids = this.terminalsBySession.get(sessionId)
+        return ids ? [...ids].map(id => this.remove(id)).filter((entry): entry is TerminalRegistryEntry => entry !== null) : []
     }
 
     removeByCliSocket(socketId: string): TerminalRegistryEntry[] {
@@ -122,25 +91,6 @@ export class TerminalRegistry {
 
     countForSession(sessionId: string): number {
         return this.terminalsBySession.get(sessionId)?.size ?? 0
-    }
-
-    private scheduleIdle(entry: TerminalRegistryEntry): void {
-        if (this.idleTimeoutMs <= 0) {
-            return
-        }
-
-        if (entry.idleTimer) {
-            clearTimeout(entry.idleTimer)
-        }
-
-        entry.idleTimer = setTimeout(() => {
-            const current = this.terminals.get(entry.terminalId)
-            if (!current) {
-                return
-            }
-            this.onIdle?.(current)
-            this.remove(entry.terminalId)
-        }, this.idleTimeoutMs)
     }
 
     private addToIndex(index: Map<string, Set<string>>, key: string, terminalId: string): void {

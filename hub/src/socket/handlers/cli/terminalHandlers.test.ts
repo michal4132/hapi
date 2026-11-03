@@ -3,7 +3,6 @@ import type { StoredSession } from '../../../store'
 import type { CliSocketWithData } from '../../socketTypes'
 import { TerminalRegistry } from '../../terminalRegistry'
 import { registerTerminalHandlers } from './terminalHandlers'
-import { clearUserTerminalBuffer, getUserTerminalBuffer } from '../../userTerminalBuffer'
 import { appendAgentTerminalOutput, clearAgentTerminalBuffer, getAgentTerminalReplay } from '../../agentTerminalBuffer'
 
 type EmittedEvent = {
@@ -82,7 +81,7 @@ describe('cli terminal handlers', () => {
     it('forwards agent-terminal:output to the agent-terminal room on terminal namespace', () => {
         const cliSocket = new FakeSocket('cli-socket')
         const terminalNamespace = new FakeNamespace()
-        const terminalRegistry = new TerminalRegistry({ idleTimeoutMs: 0 })
+        const terminalRegistry = new TerminalRegistry()
         cliSocket.rooms.add('session:session-1')
 
         registerTerminalHandlers(cliSocket as unknown as CliSocketWithData, {
@@ -113,7 +112,7 @@ describe('cli terminal handlers', () => {
     it('rejects agent-terminal:output when session access is denied', () => {
         const cliSocket = new FakeSocket('cli-socket')
         const terminalNamespace = new FakeNamespace()
-        const terminalRegistry = new TerminalRegistry({ idleTimeoutMs: 0 })
+        const terminalRegistry = new TerminalRegistry()
         const accessErrors: { scope: string; id: string; reason: string }[] = []
         cliSocket.rooms.add('session:session-1')
 
@@ -138,30 +137,29 @@ describe('cli terminal handlers', () => {
         ])
     })
 
-    it('does not refresh a replacement terminal from a stale CLI ready event', () => {
+    it.each(['terminal:ready', 'terminal:replay', 'terminal:output'])('does not forward %s from a stale runner', (event) => {
         const staleCli = new FakeSocket('stale-cli')
         const ownerCli = new FakeSocket('owner-cli')
         const terminalSocket = new FakeSocket('terminal-socket')
         const terminalNamespace = new FakeNamespace()
         terminalNamespace.sockets.set(terminalSocket.id, terminalSocket)
-        const terminalRegistry = new TerminalRegistry({ idleTimeoutMs: 60_000 })
+        const terminalRegistry = new TerminalRegistry()
         terminalRegistry.register('terminal-1', 'session-1', terminalSocket.id, ownerCli.id)
-        const before = terminalRegistry.get('terminal-1')?.idleTimer
         registerTerminalHandlers(staleCli as unknown as CliSocketWithData, {
             terminalRegistry, terminalNamespace: terminalNamespace as never,
             resolveSessionAccess: () => ({ ok: true, value: {} as StoredSession }),
             emitAccessError: () => { throw new Error('Unexpected access error') }
         })
-        staleCli.trigger('terminal:ready', { sessionId: 'session-1', terminalId: 'terminal-1' })
-        expect(terminalRegistry.get('terminal-1')?.idleTimer).toBe(before)
-        terminalRegistry.remove('terminal-1')
+        staleCli.trigger(event, { sessionId: 'session-1', terminalId: 'terminal-1', data: 'stale output' })
+        expect(terminalSocket.emitted).toEqual([])
+        expect(terminalRegistry.get('terminal-1')?.cliSocketId).toBe(ownerCli.id)
     })
 
     it('rejects foreign agent-terminal output and reset without mutating replay', () => {
         const foreignCli = new FakeSocket('foreign-cli')
         foreignCli.rooms.add('session:session-a')
         const terminalNamespace = new FakeNamespace()
-        const terminalRegistry = new TerminalRegistry({ idleTimeoutMs: 0 })
+        const terminalRegistry = new TerminalRegistry()
         clearAgentTerminalBuffer('session-b')
         appendAgentTerminalOutput('session-b', 'owned-screen')
         registerTerminalHandlers(foreignCli as unknown as CliSocketWithData, {
@@ -176,13 +174,16 @@ describe('cli terminal handlers', () => {
         clearAgentTerminalBuffer('session-b')
     })
 
-    it('buffers PTY output while the web socket is detached', () => {
+    it('forwards runner replay and live output only to the reattached viewer', () => {
         const cliSocket = new FakeSocket('cli-socket')
+        const oldViewer = new FakeSocket('disconnected-socket')
+        const newViewer = new FakeSocket('reconnected-socket')
         const terminalNamespace = new FakeNamespace()
-        const terminalRegistry = new TerminalRegistry({ idleTimeoutMs: 0 })
-        clearUserTerminalBuffer('session-1', 'terminal-1')
-        terminalRegistry.register('terminal-1', 'session-1', 'disconnected-socket', cliSocket.id)
-        terminalRegistry.detachBySocket('disconnected-socket')
+        const terminalRegistry = new TerminalRegistry()
+        terminalNamespace.sockets.set(oldViewer.id, oldViewer)
+        terminalNamespace.sockets.set(newViewer.id, newViewer)
+        terminalRegistry.register('terminal-1', 'session-1', oldViewer.id, cliSocket.id)
+        terminalRegistry.detachBySocket(oldViewer.id)
 
         registerTerminalHandlers(cliSocket as unknown as CliSocketWithData, {
             terminalRegistry,
@@ -191,44 +192,51 @@ describe('cli terminal handlers', () => {
             emitAccessError: () => { throw new Error('Unexpected access error') }
         })
 
-        cliSocket.trigger('terminal:output', {
-            sessionId: 'session-1',
-            terminalId: 'terminal-1',
-            data: 'output during reconnect'
-        })
+        const identity = { sessionId: 'session-1', terminalId: 'terminal-1' }
+        cliSocket.trigger('terminal:output', { ...identity, data: 'output during reconnect' })
+        expect(oldViewer.emitted).toEqual([])
+        expect(newViewer.emitted).toEqual([])
+        expect(terminalRegistry.get('terminal-1')?.socketId).toBe('')
 
-        expect(getUserTerminalBuffer('session-1', 'terminal-1')).toBe('output during reconnect')
-        terminalRegistry.remove('terminal-1')
-        clearUserTerminalBuffer('session-1', 'terminal-1')
+        terminalRegistry.register('terminal-1', 'session-1', newViewer.id, cliSocket.id)
+        const replay = { ...identity, data: 'runner snapshot including offline output' }
+        const output = { ...identity, data: 'live output' }
+        cliSocket.trigger('terminal:replay', replay)
+        cliSocket.trigger('terminal:ready', identity)
+        cliSocket.trigger('terminal:output', output)
+        expect(newViewer.emitted).toEqual([
+            { event: 'terminal:replay', data: replay },
+            { event: 'terminal:ready', data: identity },
+            { event: 'terminal:output', data: output }
+        ])
+        expect(oldViewer.emitted).toEqual([])
     })
 
-    it('does not buffer output for unknown or removed terminals', () => {
+    it.each(['terminal:replay', 'terminal:output'])('ignores %s for unknown or removed terminals', (event) => {
         const cliSocket = new FakeSocket('cli-socket')
         const terminalSocket = new FakeSocket('terminal-socket')
         const terminalNamespace = new FakeNamespace()
-        const terminalRegistry = new TerminalRegistry({ idleTimeoutMs: 0 })
+        const terminalRegistry = new TerminalRegistry()
         terminalNamespace.sockets.set(terminalSocket.id, terminalSocket)
-        clearUserTerminalBuffer('session-1', 'terminal-1')
         registerTerminalHandlers(cliSocket as unknown as CliSocketWithData, {
             terminalRegistry,
             terminalNamespace: terminalNamespace as never,
             resolveSessionAccess: () => ({ ok: true, value: {} as StoredSession }),
             emitAccessError: () => { throw new Error('Unexpected access error') }
         })
-        cliSocket.trigger('terminal:output', { sessionId: 'session-1', terminalId: 'terminal-1', data: 'unknown' })
+        cliSocket.trigger(event, { sessionId: 'session-1', terminalId: 'terminal-1', data: 'unknown' })
         terminalRegistry.register('terminal-1', 'session-1', terminalSocket.id, cliSocket.id)
-        expect(getUserTerminalBuffer('session-1', 'terminal-1')).toBe('')
+        expect(terminalSocket.emitted).toEqual([])
         terminalRegistry.remove('terminal-1')
-        cliSocket.trigger('terminal:output', { sessionId: 'session-1', terminalId: 'terminal-1', data: 'late' })
-        terminalRegistry.register('terminal-1', 'session-1', terminalSocket.id, cliSocket.id)
-        expect(getUserTerminalBuffer('session-1', 'terminal-1')).toBe('')
+        cliSocket.trigger(event, { sessionId: 'session-1', terminalId: 'terminal-1', data: 'late' })
+        expect(terminalSocket.emitted).toEqual([])
     })
 
     it('removes stale registry entries after terminal errors', () => {
         const cliSocket = new FakeSocket('cli-socket')
         const terminalSocket = new FakeSocket('terminal-socket')
         const terminalNamespace = new FakeNamespace()
-        const terminalRegistry = new TerminalRegistry({ idleTimeoutMs: 0 })
+        const terminalRegistry = new TerminalRegistry()
 
         terminalNamespace.sockets.set(terminalSocket.id, terminalSocket)
         terminalRegistry.register('terminal-1', 'session-1', terminalSocket.id, cliSocket.id)

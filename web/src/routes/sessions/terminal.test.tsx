@@ -1,9 +1,9 @@
 import { useEffect } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { I18nProvider } from '@/lib/i18n-context'
 import { clearDraft, getDraft } from '@/lib/composer-drafts'
-import TerminalPage, { buildTerminalCommandSequence } from './terminal'
+import TerminalPage from './terminal'
 
 const writeMock = vi.fn()
 const goBackMock = vi.fn()
@@ -14,6 +14,7 @@ const disconnectMock = vi.fn()
 const onOutputMock = vi.fn()
 let onExitHandler: ((code: number | null, signal: string | null) => void) | null = null
 type MountedTerminal = {
+    modes: { applicationCursorKeysMode: boolean }
     hasSelection: () => boolean
     getSelection: () => string
     focus: () => void
@@ -59,6 +60,8 @@ const terminalSocketState = {
     write: writeMock,
     resize: resizeMock,
     disconnect: disconnectMock,
+    close: vi.fn(),
+    onReplay: vi.fn(),
     onOutput: onOutputMock,
     onExit: onExitRegister
 }
@@ -104,6 +107,7 @@ vi.mock('@/components/Terminal/TerminalView', () => ({
         useEffect(() => {
             let selection: string | null = null
             const terminal: MountedTerminal = {
+                modes: { applicationCursorKeysMode: false },
                 hasSelection: () => selection !== null && selection.length > 0,
                 getSelection: () => selection ?? '',
                 focus: vi.fn(),
@@ -192,23 +196,33 @@ describe('TerminalPage paste behavior', () => {
     })
 })
 
+describe('TerminalPage explicit close', () => {
+    it('confirms before ending the persistent shell', async () => {
+        vi.clearAllMocks()
+        renderWithProviders()
+        fireEvent.click(screen.getByRole('button', { name: 'Close terminal' }))
+        expect(terminalSocketState.close).not.toHaveBeenCalled()
+        const dialog = screen.getByRole('dialog')
+        expect(dialog).toHaveTextContent('Leaving this page keeps the terminal running.')
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Close terminal' }))
+        await waitFor(() => expect(terminalSocketState.close).toHaveBeenCalledOnce())
+        expect(goBackMock).toHaveBeenCalled()
+    })
+})
+
 describe('TerminalPage terminal id', () => {
     beforeEach(() => {
         vi.clearAllMocks()
         capturedTerminalIds.length = 0
     })
 
-    it('generates a unique terminal id per mount so concurrent viewers do not collide', () => {
-        // Two viewers (tabs/devices) of the SAME session must not share one
-        // terminal id: the hub registry would treat the second viewer's reused
-        // id as a stale reconnect and evict the first viewer's PTY ownership.
+    it('uses the same terminal identity across tabs and remounts', () => {
         renderWithProviders()
         renderWithProviders()
 
         const distinct = new Set(capturedTerminalIds)
-        expect(distinct.size).toBe(2)
-        // Each id still carries the session for debuggability/scoping.
-        expect([...distinct].every((id) => id.startsWith('term-session-1-'))).toBe(true)
+        expect(distinct.size).toBe(1)
+        expect([...distinct]).toEqual(['user-session-1'])
     })
 
     it('reattaches the same terminal id when returning to the session terminal', () => {
@@ -249,7 +263,7 @@ describe('TerminalPage exit behavior', () => {
     })
 })
 
-describe('TerminalPage compact command input', () => {
+describe('TerminalPage compact direct input', () => {
     beforeEach(() => {
         vi.clearAllMocks()
         setCompactTerminalControls(true)
@@ -260,71 +274,64 @@ describe('TerminalPage compact command input', () => {
         })
     })
 
-    it('sends spaces and Chinese punctuation as one command', () => {
+    it('keeps extra key panels collapsed and common keys available by default', () => {
         renderWithProviders()
-        const input = screen.getByRole('textbox', { name: 'Command input' })
-
-        fireEvent.change(input, {
-            target: { value: "printf '你好，世界！' && cd My Folder" },
-        })
-        fireEvent.keyDown(input, { key: 'Enter' })
-
-        expect(writeMock).toHaveBeenCalledWith("printf '你好，世界！' && cd My Folder\r")
-        expect(input).toHaveValue('')
+        expect(screen.getByRole('button', { name: 'More keys' })).toHaveAttribute('aria-expanded', 'false')
+        expect(screen.queryByRole('button', { name: 'ls' })).not.toBeInTheDocument()
+        expect(screen.getByRole('button', { name: 'Interrupt process' })).toBeInTheDocument()
+        expect(screen.queryByRole('button', { name: 'Shift Tab' })).not.toBeInTheDocument()
+        expect(screen.getByTestId('compact-terminal-primary-keys')).toHaveClass('grid-cols-7')
+        expect(screen.getByRole('button', { name: 'Arrow up' })).toBeInTheDocument()
+        fireEvent.click(screen.getByRole('button', { name: 'More keys' }))
+        expect(screen.getByRole('button', { name: 'Shift Tab' })).toBeInTheDocument()
+        fireEvent.click(screen.getByRole('button', { name: 'Hide keys' }))
+        expect(screen.queryByRole('button', { name: 'Shift Tab' })).not.toBeInTheDocument()
     })
 
-    it('keeps Enter inside an active IME composition from submitting', () => {
+    it('uses direct input without a mode selector or command editor', () => {
         renderWithProviders()
-        const input = screen.getByRole('textbox', { name: 'Command input' })
-
-        fireEvent.change(input, { target: { value: '你好' } })
-        fireEvent.keyDown(input, { key: 'Enter', isComposing: true })
-
-        expect(writeMock).not.toHaveBeenCalled()
-        expect(input).toHaveValue('你好')
+        expect(screen.queryByRole('button', { name: 'Command' })).not.toBeInTheDocument()
+        expect(screen.queryByRole('button', { name: 'Direct' })).not.toBeInTheDocument()
+        expect(screen.queryByRole('textbox', { name: 'Command input' })).not.toBeInTheDocument()
+        expect(mountedTerminal?.focus).toHaveBeenCalled()
+        const button = screen.getByRole('button', { name: 'Interrupt process' })
+        expect(fireEvent.mouseDown(button)).toBe(false)
+        fireEvent.click(button)
+        expect(writeMock).toHaveBeenCalledWith('\u0003')
     })
 
-    it('keeps WebKit IME confirmation from submitting when keyCode is 229', () => {
+    it('matches cursor mode for arrows and switches back when the application exits', () => {
         renderWithProviders()
-        const input = screen.getByRole('textbox', { name: 'Command input' })
+        const up = screen.getByRole('button', { name: 'Arrow up' })
+        const down = screen.getByRole('button', { name: 'Arrow down' })
+        fireEvent.click(up)
+        fireEvent.click(down)
+        expect(writeMock.mock.calls.map(call => call[0])).toEqual(['\u001b[A', '\u001b[B'])
 
-        fireEvent.change(input, { target: { value: '你好' } })
-        fireEvent.keyDown(input, { key: 'Enter', isComposing: false, keyCode: 229 })
+        mountedTerminal!.modes.applicationCursorKeysMode = true
+        writeMock.mockClear()
+        fireEvent.click(up)
+        fireEvent.click(down)
+        fireEvent.click(screen.getByRole('button', { name: 'More keys' }))
+        fireEvent.click(screen.getByRole('button', { name: 'Navigation' }))
+        for (const name of ['Arrow left', 'Arrow right', 'Home', 'End', 'Page down']) {
+            fireEvent.click(screen.getByRole('button', { name }))
+        }
+        expect(writeMock.mock.calls.map(call => call[0])).toEqual([
+            '\u001bOA', '\u001bOB', '\u001bOD', '\u001bOC', '\u001bOH', '\u001bOF', '\u001b[6~',
+        ])
 
-        expect(writeMock).not.toHaveBeenCalled()
-        expect(input).toHaveValue('你好')
-    })
-
-    it('inserts a basic command for review before running it', () => {
-        renderWithProviders()
-        const input = screen.getByRole('textbox', { name: 'Command input' })
-
-        fireEvent.click(screen.getByRole('button', { name: 'ls' }))
-
-        expect(input).toHaveValue('ls')
-        expect(writeMock).not.toHaveBeenCalled()
-
-        fireEvent.keyDown(input, { key: 'Enter' })
-        expect(writeMock).toHaveBeenCalledWith('ls\r')
-    })
-
-    it('keeps the cursor after the space in commands that need an argument', () => {
-        renderWithProviders()
-        const input = screen.getByRole('textbox', {
-            name: 'Command input',
-        }) as HTMLTextAreaElement
-
-        fireEvent.click(screen.getByRole('button', { name: 'cd' }))
-
-        expect(input).toHaveValue('cd ')
-        expect(input.selectionStart).toBe(3)
-        expect(input.selectionEnd).toBe(3)
+        mountedTerminal!.modes.applicationCursorKeysMode = false
+        writeMock.mockClear()
+        fireEvent.click(up)
+        fireEvent.click(down)
+        expect(writeMock.mock.calls.map(call => call[0])).toEqual(['\u001b[A', '\u001b[B'])
     })
 
     it('provides an explicit space key in direct mode', () => {
         renderWithProviders()
 
-        fireEvent.click(screen.getByRole('button', { name: 'Direct' }))
+        fireEvent.click(screen.getByRole('button', { name: 'More keys' }))
         expect(screen.queryByRole('textbox', { name: 'Command input' })).not.toBeInTheDocument()
 
         fireEvent.click(screen.getByRole('button', { name: 'Space' }))
@@ -354,7 +361,7 @@ describe('TerminalPage compact command input', () => {
     it('shows direct terminal keys in paged multi-row grids', () => {
         renderWithProviders()
 
-        fireEvent.click(screen.getByRole('button', { name: 'Direct' }))
+        fireEvent.click(screen.getByRole('button', { name: 'More keys' }))
 
         expect(screen.getByTestId('compact-terminal-quick-keys')).toHaveClass('grid-cols-4')
         expect(screen.getByRole('button', { name: 'Shift Tab' })).toBeInTheDocument()
@@ -373,7 +380,7 @@ describe('TerminalPage compact command input', () => {
     it('sends added direct terminal key sequences', () => {
         renderWithProviders()
 
-        fireEvent.click(screen.getByRole('button', { name: 'Direct' }))
+        fireEvent.click(screen.getByRole('button', { name: 'More keys' }))
         fireEvent.click(screen.getByRole('button', { name: 'Shift Tab' }))
         fireEvent.click(screen.getByRole('button', { name: 'Enter' }))
 
@@ -392,7 +399,7 @@ describe('TerminalPage compact command input', () => {
     it('sends dedicated Ctrl+X and Ctrl+S C0 sequences from the Control pad', () => {
         renderWithProviders()
 
-        fireEvent.click(screen.getByRole('button', { name: 'Direct' }))
+        fireEvent.click(screen.getByRole('button', { name: 'More keys' }))
         fireEvent.click(screen.getByRole('button', { name: 'Cancel / prefix (C-x)' }))
         fireEvent.click(screen.getByRole('button', { name: 'XOFF / search / save (C-s)' }))
 
@@ -400,13 +407,6 @@ describe('TerminalPage compact command input', () => {
         expect(writeMock).toHaveBeenNthCalledWith(2, '\u0013')
         // Keep Ctrl+L; density still fits a 4-col grid with the two Jed chords.
         expect(screen.getByRole('button', { name: 'Clear screen' })).toBeInTheDocument()
-    })
-})
-
-describe('buildTerminalCommandSequence', () => {
-    it('normalizes pasted lines and appends one carriage return', () => {
-        expect(buildTerminalCommandSequence('echo one\necho two')).toBe('echo one\recho two\r')
-        expect(buildTerminalCommandSequence('echo done\r')).toBe('echo done\r')
     })
 })
 

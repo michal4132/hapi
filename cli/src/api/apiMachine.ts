@@ -1,3 +1,4 @@
+import { RunnerTerminals } from '@/terminal/RunnerTerminals'
 /**
  * WebSocket client for machine/runner communication with hapi-hub
  */
@@ -191,6 +192,7 @@ export class ApiMachineClient {
     private rpcHandlerManager: RpcHandlerManager
     private readonly usageQueryService: UsageQueryService
 
+    private readonly terminals: RunnerTerminals
     private readonly pathPolicy: MachinePathPolicy
 
     constructor(
@@ -200,6 +202,15 @@ export class ApiMachineClient {
     ) {
         this.pathPolicy = new MachinePathPolicy({
             workspaceRoots,
+        })
+
+        this.terminals = new RunnerTerminals(this.pathPolicy, () => {
+            if (!this.socket?.connected) return
+            void this.updateRunnerState(state => ({
+                ...state,
+                status: state?.status ?? 'running',
+                terminalSessionIds: this.terminals.sessionIds,
+            })).catch(error => logger.debug('[API MACHINE] Failed to publish terminal state', error))
         })
 
         this.rpcHandlerManager = new RpcHandlerManager({
@@ -836,6 +847,8 @@ export class ApiMachineClient {
             ...buildSocketIoExtraHeaderOptions()
         })
 
+        this.terminals.attach(this.socket)
+
         this.socket.on('connect', () => {
             logger.debug('[API MACHINE] Connected to bot')
             // A completed handshake proves the active entry works: reset the
@@ -850,7 +863,8 @@ export class ApiMachineClient {
                 pid: process.pid,
                 httpPort: this.machine.runnerState?.httpPort,
                 startedAt: Date.now(),
-                capabilities: { ...RUNNER_CAPABILITIES }
+                capabilities: { ...RUNNER_CAPABILITIES },
+                terminalSessionIds: this.terminals.sessionIds
             })).catch((error) => {
                 logger.debug('[API MACHINE] Failed to update runner state on connect', error)
             })
@@ -1048,6 +1062,7 @@ export class ApiMachineClient {
     }
 
     shutdown(): void {
+        this.terminals.shutdown()
         this.stopKeepAlive()
         this.clearPrimaryEntryRetryTimer()
         // The listener holds this client, and the socket is about to close.

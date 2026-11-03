@@ -212,6 +212,9 @@ export async function startHub(options: StartHubOptions = {}): Promise<HubInstan
     })
 
     syncEngine = new SyncEngine(store, socketServer.io, socketServer.rpcRegistry, sseManager)
+    syncEngine.subscribe(event => {
+        if (event.type === 'session-removed') socketServer.closeSessionTerminals(event.sessionId, event.namespace)
+    })
     // Accountable principal for A2A work-graph notify ingest (P3).
     syncEngine.setHubOwnerUserId(await getOrCreateOwnerId())
 

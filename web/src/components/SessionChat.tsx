@@ -1,5 +1,6 @@
 import { useSessionFilesPanel } from '@/components/SessionFilesPanel'
 import { BranchConversationDialog } from '@/components/BranchConversationDialog'
+import { useMachines } from '@/hooks/queries/useMachines'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { Link, useNavigate } from '@tanstack/react-router'
@@ -824,6 +825,11 @@ function SessionChatInner(props: SessionChatProps) {
     )
     const inactiveBanner = inactiveSessionBannerKey(props.session, Boolean(props.checkingSession), inactiveCanResume)
     const terminalSupported = isRemoteTerminalSupported(props.session.metadata)
+    const { machines: terminalMachines } = useMachines(props.api, Boolean(props.session.metadata?.machineId))
+    const terminalOpen = terminalMachines.some(machine => machine.active
+        && machine.runnerState?.status === 'running'
+        && machine.id === props.session.metadata?.machineId
+        && machine.runnerState?.terminalSessionIds?.includes(props.session.id))
     // Offer the agent terminal only for an ACTIVE PTY session: a 'remote'/SDK
     // session has no agent PTY, and an archived/inactive one has no live PTY (and
     // no buffer once the runner exits), so its terminal would just be an empty,
@@ -2816,8 +2822,9 @@ function SessionChatInner(props: SessionChatProps) {
                                 : undefined
                         }
                         onSwitchToRemote={handleSwitchToRemote}
-                        onTerminal={props.session.active && terminalSupported ? handleViewTerminal : undefined}
-                        terminalUnsupported={props.session.active && !terminalSupported}
+                        onTerminal={terminalSupported ? handleViewTerminal : undefined}
+                        terminalUnsupported={!terminalSupported}
+                        terminalOpen={terminalOpen}
                         autocompleteSuggestions={props.autocompleteSuggestions}
                         voiceStatus={voice?.status}
                         voiceMicMuted={voice?.micMuted}

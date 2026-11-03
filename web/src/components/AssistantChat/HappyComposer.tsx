@@ -372,6 +372,7 @@ export function HappyComposer(props: {
     onSwitchToRemote?: () => void
     onTerminal?: () => void
     terminalUnsupported?: boolean
+    terminalOpen?: boolean
     autocompletePrefixes?: string[]
     autocompleteSuggestions?: SuggestionHandler
     // Voice assistant props
@@ -487,6 +488,7 @@ export function HappyComposer(props: {
         onSwitchToRemote,
         onTerminal,
         terminalUnsupported = false,
+        terminalOpen = false,
         autocompletePrefixes = ['@', '/', '$'],
         autocompleteSuggestions = defaultSuggestionHandler,
         voiceStatus = 'disconnected',
@@ -1055,7 +1057,7 @@ export function HappyComposer(props: {
     const showSwitchButton = Boolean(controlledByUser && onSwitchToRemote)
     const showTerminalButton = Boolean(onTerminal || terminalUnsupported)
     const terminalDisabled = controlsDisabled || terminalUnsupported
-    const terminalLabel = terminalUnsupported ? t('terminal.unsupportedWindows') : t('composer.terminal')
+    const terminalLabel = terminalUnsupported ? t('terminal.unsupportedWindows') : t(terminalOpen ? 'composer.terminal.running' : 'composer.terminal')
 
     useEffect(() => {
         if (!isSwitching) return
@@ -2632,6 +2634,7 @@ export function HappyComposer(props: {
                             showTerminalButton={showTerminalButton}
                             terminalDisabled={terminalDisabled}
                             terminalLabel={terminalLabel}
+                            terminalOpen={terminalOpen}
                             onTerminal={onTerminal ?? (() => {})}
                             showAbortButton={showAbortButton}
                             abortDisabled={abortDisabled}

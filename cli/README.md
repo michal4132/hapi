@@ -303,6 +303,10 @@ DSH owns MCP injection, live tool/reasoning telemetry and permission policy.
 - `HAPI_WORKTREE_BASE_PATH` - Base repository path.
 - `HAPI_WORKTREE_BRANCH` - Current branch name.
 - `HAPI_WORKTREE_NAME` - Worktree name.
+- `HAPI_TERMINAL_IDLE_TIMEOUT_MS` - Runner-owned user terminal inactivity timeout
+  (default: 86400000 / 24 hours; `0` disables). Input, output, and resize renew it.
+- `HAPI_TERMINAL_MAX_TERMINALS` - Maximum retained user shells per runner
+  (default: 32). Each HAPI session has one shell; explicit close or expiry frees it.
 - `HAPI_WORKTREE_PATH` - Full worktree path.
 - `HAPI_WORKTREE_CREATED_AT` - Creation timestamp (ms).
 

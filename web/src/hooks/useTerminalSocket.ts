@@ -5,7 +5,7 @@ type TerminalConnectionState =
     | { status: 'idle' }
     | { status: 'connecting' }
     | { status: 'connected' }
-    | { status: 'error'; error: string }
+    | { status: 'error'; error: string; inUse?: boolean }
 
 type UseTerminalSocketOptions = {
     baseUrl: string
@@ -32,19 +32,27 @@ type TerminalExitPayload = {
 type TerminalErrorPayload = {
     terminalId: string
     message: string
+    recoverable?: boolean
 }
 
 export function useTerminalSocket(options: UseTerminalSocketOptions): {
     state: TerminalConnectionState
-    connect: (cols: number, rows: number) => void
+    connect: (cols: number, rows: number, takeover?: boolean) => void
     write: (data: string) => void
     resize: (cols: number, rows: number) => void
     disconnect: () => void
+    close: () => void
+    onReplay: (handler: (data: string) => void) => void
     onOutput: (handler: (data: string) => void) => void
     onExit: (handler: (code: number | null, signal: string | null) => void) => void
 } {
     const [state, setState] = useState<TerminalConnectionState>({ status: 'idle' })
     const socketRef = useRef<Socket | null>(null)
+    const socketTerminalIdRef = useRef<string | null>(null)
+    const replayHandlerRef = useRef<(data: string) => void>(() => {})
+    const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+    const occupiedRef = useRef(false)
+    const takeoverRef = useRef(false)
     const outputHandlerRef = useRef<(data: string) => void>(() => {})
     const exitHandlerRef = useRef<(code: number | null, signal: string | null) => void>(() => {})
     const sessionIdRef = useRef(options.sessionId)
@@ -81,19 +89,26 @@ export function useTerminalSocket(options: UseTerminalSocketOptions): {
     const isCurrentTerminal = useCallback((terminalId: string) => terminalId === terminalIdRef.current, [])
 
     const emitCreate = useCallback((socket: Socket, size: { cols: number; rows: number }) => {
+        if (occupiedRef.current) return
+        socketTerminalIdRef.current = terminalIdRef.current
         socket.emit('terminal:create', {
             sessionId: sessionIdRef.current,
             terminalId: terminalIdRef.current,
             cols: size.cols,
-            rows: size.rows
+            rows: size.rows,
+            ...(takeoverRef.current ? { takeover: true } : {})
         })
+        takeoverRef.current = false
     }, [])
 
     const setErrorState = useCallback((message: string) => {
         setState({ status: 'error', error: message })
     }, [])
 
-    const connect = useCallback((cols: number, rows: number) => {
+    const connect = useCallback((cols: number, rows: number, takeover = false) => {
+        occupiedRef.current = false
+        takeoverRef.current = takeover
+        if (retryTimerRef.current) clearTimeout(retryTimerRef.current)
         lastSizeRef.current = { cols, rows }
         const token = tokenRef.current
         const sessionId = sessionIdRef.current
@@ -148,6 +163,17 @@ export function useTerminalSocket(options: UseTerminalSocketOptions): {
             setState({ status: 'connected' })
         })
 
+        socket.on('terminal:replay', (payload: TerminalOutputPayload) => {
+            if (isCurrentTerminal(payload.terminalId)) replayHandlerRef.current(payload.data)
+        })
+
+        socket.on('terminal:occupied', (payload: TerminalReadyPayload) => {
+            if (!isCurrentTerminal(payload.terminalId)) return
+            occupiedRef.current = true
+            if (retryTimerRef.current) clearTimeout(retryTimerRef.current)
+            setState({ status: 'error', error: 'This terminal is open on another device or tab.', inUse: true })
+        })
+
         socket.on('terminal:output', (payload: TerminalOutputPayload) => {
             if (!isCurrentTerminal(payload.terminalId)) {
                 return
@@ -168,6 +194,12 @@ export function useTerminalSocket(options: UseTerminalSocketOptions): {
                 return
             }
             setErrorState(payload.message)
+            if (payload.recoverable && !occupiedRef.current) {
+                if (retryTimerRef.current) clearTimeout(retryTimerRef.current)
+                retryTimerRef.current = setTimeout(() => {
+                    if (socket.connected && !occupiedRef.current) emitCreate(socket, lastSizeRef.current ?? { cols, rows })
+                }, 2000)
+            }
         })
 
         socket.on('connect_error', (error) => {
@@ -188,7 +220,7 @@ export function useTerminalSocket(options: UseTerminalSocketOptions): {
 
     const write = useCallback((data: string) => {
         const socket = socketRef.current
-        if (!socket || !socket.connected) {
+        if (!socket || !socket.connected || occupiedRef.current) {
             return
         }
         socket.emit('terminal:write', { terminalId: terminalIdRef.current, data })
@@ -197,13 +229,14 @@ export function useTerminalSocket(options: UseTerminalSocketOptions): {
     const resize = useCallback((cols: number, rows: number) => {
         lastSizeRef.current = { cols, rows }
         const socket = socketRef.current
-        if (!socket || !socket.connected) {
+        if (!socket || !socket.connected || occupiedRef.current) {
             return
         }
         socket.emit('terminal:resize', { terminalId: terminalIdRef.current, cols, rows })
     }, [])
 
     const disconnect = useCallback(() => {
+        if (retryTimerRef.current) clearTimeout(retryTimerRef.current)
         const socket = socketRef.current
         if (!socket) {
             return
@@ -211,8 +244,23 @@ export function useTerminalSocket(options: UseTerminalSocketOptions): {
         socket.removeAllListeners()
         socket.disconnect()
         socketRef.current = null
+        socketTerminalIdRef.current = null
         setState({ status: 'idle' })
     }, [])
+
+    const close = useCallback(() => {
+        const socket = socketRef.current
+        if (socket?.connected && socketTerminalIdRef.current && !occupiedRef.current) {
+            socket.emit('terminal:close', { terminalId: socketTerminalIdRef.current })
+        }
+        disconnect()
+    }, [disconnect])
+
+    const onReplay = useCallback((handler: (data: string) => void) => {
+        replayHandlerRef.current = handler
+    }, [])
+
+    useEffect(() => disconnect, [disconnect])
 
     const onOutput = useCallback((handler: (data: string) => void) => {
         outputHandlerRef.current = handler
@@ -228,6 +276,8 @@ export function useTerminalSocket(options: UseTerminalSocketOptions): {
         write,
         resize,
         disconnect,
+        close,
+        onReplay,
         onOutput,
         onExit
     }

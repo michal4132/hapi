@@ -150,6 +150,17 @@ describe('HappyComposer generic model/effort value buttons', () => {
         runtime.sentIntents = []
     })
 
+    it.each([false, true])('uses terminal color to show running shell state: %s', (terminalOpen) => {
+        renderComposer('claude', { onTerminal: vi.fn(), terminalOpen })
+        const button = screen.getByRole('button', { name: terminalOpen ? 'Terminal (running)' : 'Terminal' })
+        if (terminalOpen) {
+            expect(button).toHaveClass('text-[var(--app-badge-success-text)]')
+        } else {
+            expect(button).toHaveClass('text-[var(--app-fg)]/60')
+            expect(button).not.toHaveClass('text-[var(--app-badge-success-text)]', 'hover:text-emerald-500')
+        }
+    })
+
     it('shows model and effort value buttons for Claude on wide viewports', () => {
         renderComposer('claude')
         expect(screen.getByRole('button', { name: 'Sonnet 4' })).toBeTruthy()

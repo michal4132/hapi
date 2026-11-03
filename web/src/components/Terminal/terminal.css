@@ -1,0 +1,25 @@
+/* The toolbar and header are siblings, so only terminal history moves. */
+.terminal-native-scroll {
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior-y: contain;
+    overflow-anchor: none;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-y;
+    scrollbar-width: none;
+}
+
+.terminal-native-scroll::-webkit-scrollbar {
+    display: none;
+}
+
+.terminal-native-screen {
+    position: sticky;
+    top: 0;
+}
+
+/* xterm 6 renders a separate draggable desktop scrollbar. Native scrolling
+ * owns mobile scrollback; keep that second bar out of the touch viewport. */
+.terminal-native-scroll .xterm-scrollable-element > .scrollbar {
+    display: none !important;
+}

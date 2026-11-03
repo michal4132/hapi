@@ -54,6 +54,7 @@ import { ApiMachineClient, normalizeWindowsDriveRoot } from './apiMachine'
 import { registerLocalSessionSource } from '../modules/common/localSessions/registry'
 import { codexLocalSessionSource } from '../modules/common/localSessions/sources/codex'
 import type { Machine } from './types'
+import { RunnerTerminals } from '@/terminal/RunnerTerminals'
 
 function makeMachine(id: string): Machine {
     return {
@@ -1023,6 +1024,48 @@ describe('ApiMachineClient list-directory handler', () => {
 describe('ApiMachineClient connect runner-state advertisement', () => {
     beforeEach(() => {
         ioMock.mockReset()
+    })
+
+    it('reports the current retained shells on reconnect without waiting for terminal output', async () => {
+        const machine = makeMachine('terminal-machine')
+        const inventory = vi.spyOn(RunnerTerminals.prototype, 'sessionIds', 'get')
+            .mockReturnValue(['deleted-offline', 'kept', 'exited-offline'])
+        const handlers = new Map<string, () => void>()
+        const emitWithAck = vi.fn(async (_event: string, data: { expectedVersion: number; runnerState: unknown }) => ({
+            result: 'success',
+            version: data.expectedVersion + 1,
+            runnerState: data.runnerState
+        }))
+        const socket = {
+            connected: true,
+            on: vi.fn((event: string, handler: () => void) => { handlers.set(event, handler) }),
+            emit: vi.fn(),
+            emitWithAck,
+            close: vi.fn()
+        }
+        ioMock.mockReturnValue(socket)
+        const client = new ApiMachineClient('cli-token', machine)
+        try {
+            client.connect()
+            handlers.get('connect')!()
+            await vi.waitFor(() => { expect(machine.runnerStateVersion).toBe(1) })
+
+            socket.connected = false
+            handlers.get('disconnect')!()
+            inventory.mockReturnValue(['deleted-offline', 'kept'])
+            socket.connected = true
+            handlers.get('connect')!()
+            await vi.waitFor(() => { expect(machine.runnerStateVersion).toBe(2) })
+
+            expect(emitWithAck).toHaveBeenCalledTimes(2)
+            expect(emitWithAck).toHaveBeenLastCalledWith('machine-update-state', expect.objectContaining({
+                machineId: machine.id,
+                runnerState: expect.objectContaining({ terminalSessionIds: ['deleted-offline', 'kept'] })
+            }))
+        } finally {
+            client.shutdown()
+            inventory.mockRestore()
+        }
     })
 
     it('advertises piExistingSessionResume with the running state on connect', async () => {

@@ -125,7 +125,18 @@ The Hub persists and enforces the lock across clients, restarts, and resume.
 
 - Remote terminal via xterm.js
 - Real-time via Socket.IO `/terminal`
-- Resize handling
+- One resumable user shell per session, requiring a connected host runner. Leaving the
+  page or closing a browser detaches without stopping commands; returning from
+  another device reattaches to that shell, including after the agent exits.
+- An attached browser owns input and resize. Another browser can explicitly
+  **Take control**; the previous browser stops sending input.
+- **Close terminal** (with confirmation) or deleting the session ends the shell. The runner defaults to
+  a 24-hour inactivity timeout; `HAPI_TERMINAL_IDLE_TIMEOUT_MS=0` disables it.
+- Recent output is buffered on the runner and replayed after connection loss.
+  Replay is bounded to 256K characters, not a complete terminal screen snapshot;
+  full-screen programs may need a redraw after large output or device resizing.
+- Hub disconnection/restart does not terminate shells. Runner shutdown/restart
+  or host reboot does; terminal processes are not persisted to disk.
 
 ### Voice assistant
 

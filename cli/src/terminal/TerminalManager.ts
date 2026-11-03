@@ -23,6 +23,7 @@ type TerminalManagerOptions = {
     onError: (payload: TerminalErrorPayload) => void
     idleTimeoutMs?: number
     maxTerminals?: number
+    env?: NodeJS.ProcessEnv
 }
 
 const DEFAULT_IDLE_TIMEOUT_MS = 15 * 60_000
@@ -163,7 +164,7 @@ export class TerminalManager {
         this.onError = options.onError
         this.idleTimeoutMs = options.idleTimeoutMs ?? resolveEnvNumber('HAPI_TERMINAL_IDLE_TIMEOUT_MS', DEFAULT_IDLE_TIMEOUT_MS)
         this.maxTerminals = options.maxTerminals ?? resolveEnvNumber('HAPI_TERMINAL_MAX_TERMINALS', DEFAULT_MAX_TERMINALS)
-        this.filteredEnv = buildFilteredEnv()
+        this.filteredEnv = { ...buildFilteredEnv(), ...options.env }
     }
 
     create(terminalId: string, cols: number, rows: number): void {

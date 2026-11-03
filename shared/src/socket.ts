@@ -15,6 +15,9 @@ export const TerminalOpenPayloadSchema = z.object({
 
 export type TerminalOpenPayload = z.infer<typeof TerminalOpenPayloadSchema>
 
+export const RunnerTerminalOpenPayloadSchema = TerminalOpenPayloadSchema.extend({ directory: z.string().min(1) })
+export type RunnerTerminalOpenPayload = z.infer<typeof RunnerTerminalOpenPayloadSchema>
+
 export const TerminalWritePayloadSchema = z.object({
     sessionId: z.string().min(1),
     terminalId: z.string().min(1),
@@ -236,7 +239,7 @@ export type MachineUpdateStateAck = {
 export interface ServerToClientEvents {
     update: (data: Update, ack?: (response: CancelQueuedMessageAck & { accepted?: boolean }) => void) => void
     'rpc-request': (data: { method: string; params: string }, callback: (response: string) => void) => void
-    'terminal:open': (data: TerminalOpenPayload) => void
+    'runner-terminal:open': (data: RunnerTerminalOpenPayload) => void
     'terminal:write': (data: TerminalWritePayload) => void
     'terminal:resize': (data: TerminalResizePayload) => void
     'terminal:close': (data: TerminalClosePayload) => void
@@ -302,6 +305,7 @@ export interface ClientToServerEvents {
     'rpc-unregister': (data: { method: string }) => void
     'terminal:ready': (data: TerminalReadyPayload) => void
     'terminal:output': (data: TerminalOutputPayload) => void
+    'terminal:replay': (data: TerminalOutputPayload) => void
     'terminal:exit': (data: TerminalExitPayload) => void
     'terminal:error': (data: TerminalErrorPayload) => void
     'agent-terminal:output': (data: TerminalOutputPayload) => void

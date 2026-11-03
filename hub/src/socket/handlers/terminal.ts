@@ -3,9 +3,14 @@ import { z } from 'zod'
 import type { TerminalRegistry, TerminalRegistryEntry } from '../terminalRegistry'
 import type { SocketServer, SocketWithData } from '../socketTypes'
 import { getAgentTerminalReplay } from '../agentTerminalBuffer'
-import { getUserTerminalBuffer } from '../userTerminalBuffer'
 
-const terminalCreateSchema = TerminalOpenPayloadSchema
+const terminalCreateSchema = TerminalOpenPayloadSchema.extend({ takeover: z.boolean().optional() })
+
+const terminalWorkspaceSchema = z.object({
+    machineId: z.string().min(1),
+    path: z.string().min(1).optional(),
+    worktree: z.object({ worktreePath: z.string().min(1) }).optional(),
+})
 
 const terminalWriteSchema = z.object({
     terminalId: z.string().min(1),
@@ -24,7 +29,7 @@ const terminalCloseSchema = z.object({
 
 export type TerminalHandlersDeps = {
     io: SocketServer
-    getSession: (sessionId: string) => { active: boolean; namespace: string } | null
+    getSession: (sessionId: string) => { active: boolean; namespace: string; metadata?: unknown } | null
     terminalRegistry: TerminalRegistry
     maxTerminalsPerSocket: number
     maxTerminalsPerSession: number
@@ -35,13 +40,13 @@ export function registerTerminalHandlers(socket: SocketWithData, deps: TerminalH
     const cliNamespace = io.of('/cli')
     const namespace = typeof socket.data.namespace === 'string' ? socket.data.namespace : null
 
-    const emitTerminalError = (terminalId: string, message: string) => {
-        socket.emit('terminal:error', { terminalId, message })
+    const emitTerminalError = (terminalId: string, message: string, recoverable = false) => {
+        socket.emit('terminal:error', { terminalId, message, ...(recoverable ? { recoverable } : {}) })
     }
 
     const resolveEntryForSocket = (terminalId: string): TerminalRegistryEntry | null => {
         const entry = terminalRegistry.get(terminalId)
-        if (!entry || entry.socketId !== socket.id) {
+        if (!entry || entry.socketId !== socket.id || getSession(entry.sessionId)?.namespace !== namespace) {
             return null
         }
         return entry
@@ -52,7 +57,7 @@ export function registerTerminalHandlers(socket: SocketWithData, deps: TerminalH
         if (!cliSocket || cliSocket.data.namespace !== namespace) {
             terminalRegistry.remove(entry.terminalId)
             if (reportError) {
-                emitTerminalError(entry.terminalId, 'CLI disconnected.')
+                emitTerminalError(entry.terminalId, 'Runner disconnected.', true)
             }
             return null
         }
@@ -90,16 +95,19 @@ export function registerTerminalHandlers(socket: SocketWithData, deps: TerminalH
             return
         }
 
-        const { sessionId, terminalId, cols, rows } = parsed.data
+        const { sessionId, terminalId, cols, rows, takeover } = parsed.data
         const session = getSession(sessionId)
-        if (!namespace || !session || session.namespace !== namespace || !session.active) {
-            emitTerminalError(terminalId, 'Session is inactive or unavailable.')
+        if (!namespace || !session || session.namespace !== namespace) {
+            emitTerminalError(terminalId, 'Session is unavailable.')
             return
         }
 
         const existingEntry = terminalRegistry.get(terminalId)
+        if (existingEntry && existingEntry.sessionId !== sessionId) {
+            emitTerminalError(terminalId, 'Terminal ID belongs to another session.')
+            return
+        }
         const isReconnect = existingEntry?.sessionId === sessionId
-        const shouldReplayBuffer = existingEntry?.socketId !== socket.id
 
         if (!isReconnect && terminalRegistry.countForSocket(socket.id) >= maxTerminalsPerSocket) {
             emitTerminalError(terminalId, `Too many terminals open (max ${maxTerminalsPerSocket}).`)
@@ -111,11 +119,26 @@ export function registerTerminalHandlers(socket: SocketWithData, deps: TerminalH
             return
         }
 
-        const cliSocketId = pickCliSocketId(sessionId)
-        if (!cliSocketId) {
-            emitTerminalError(terminalId, 'CLI is not connected for this session.')
+        const workspace = terminalWorkspaceSchema.safeParse(session.metadata)
+        const machineId = workspace.success ? workspace.data.machineId : undefined
+        const directory = workspace.success ? workspace.data.path ?? workspace.data.worktree?.worktreePath : undefined
+        if (!machineId || !directory) {
+            emitTerminalError(terminalId, 'Session has no runner workspace.')
             return
         }
+        const room = cliNamespace.adapter.rooms.get(`machine:${machineId}`)
+        const cliSocketId = [...(room ?? [])].find(id => cliNamespace.sockets.get(id)?.data.namespace === namespace)
+        if (!cliSocketId) {
+            emitTerminalError(terminalId, 'Runner is disconnected. Waiting to reconnect…', true)
+            return
+        }
+        const previousViewer = existingEntry && existingEntry.socketId !== socket.id
+            ? io.of('/terminal').sockets.get(existingEntry.socketId) : null
+        if (previousViewer && !takeover) {
+            socket.emit('terminal:occupied', { terminalId })
+            return
+        }
+        previousViewer?.emit('terminal:occupied', { terminalId })
 
         const entry = terminalRegistry.register(terminalId, sessionId, socket.id, cliSocketId)
         if (!entry) {
@@ -132,23 +155,13 @@ export function registerTerminalHandlers(socket: SocketWithData, deps: TerminalH
 
         socket.join(`session:${sessionId}`)
 
-        cliSocket.emit('terminal:open', {
+        cliSocket.emit('runner-terminal:open', {
+            directory,
             sessionId,
             terminalId,
             cols,
             rows
         })
-        terminalRegistry.markActivity(terminalId)
-
-        // Replay buffered output so the terminal shows scrollback immediately
-        // instead of staying black until the next output from CLI.
-        // The buffer is never explicitly cleared here: it persists so a client
-        // whose socket reconnects with the same terminalId still sees the
-        // accumulated output. It is bounded to 256KB per terminal.
-        const buffered = getUserTerminalBuffer(sessionId, terminalId)
-        if (buffered && shouldReplayBuffer) {
-            socket.emit('terminal:output', { terminalId, data: buffered })
-        }
     })
 
     socket.on('terminal:write', (data: unknown) => {
@@ -172,7 +185,6 @@ export function registerTerminalHandlers(socket: SocketWithData, deps: TerminalH
             terminalId,
             data: payload
         })
-        terminalRegistry.markActivity(terminalId)
     })
 
     socket.on('terminal:resize', (data: unknown) => {
@@ -197,7 +209,6 @@ export function registerTerminalHandlers(socket: SocketWithData, deps: TerminalH
             cols,
             rows
         })
-        terminalRegistry.markActivity(terminalId)
     })
 
     socket.on('terminal:close', (data: unknown) => {
@@ -330,7 +341,7 @@ export function registerTerminalHandlers(socket: SocketWithData, deps: TerminalH
 
     socket.on('disconnect', () => {
         // Socket.IO reconnects with a new socket id. Keep the PTY and its
-        // scrollback alive until the normal idle timeout; terminal:create with
+        // runner-owned shell alive; terminal:create with
         // the same terminal id will rebind it to the replacement socket.
         terminalRegistry.detachBySocket(socket.id)
         // On disconnect the socket has already left its rooms, so the room size

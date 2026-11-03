@@ -898,6 +898,7 @@ export const MachineMetadataSchema = z.object({
 export type MachineMetadata = z.infer<typeof MachineMetadataSchema>
 
 export const RunnerStateSchema = z.object({
+    terminalSessionIds: z.array(z.string()).optional(),
     status: z.union([z.enum(['running', 'shutting-down']), z.string()]),
     pid: z.number().optional(),
     httpPort: z.number().optional(),

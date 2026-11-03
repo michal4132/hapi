@@ -10,7 +10,6 @@ import type { TerminalRegistry } from '../../terminalRegistry'
 import type { CliSocketWithData, SocketServer } from '../../socketTypes'
 import type { AccessErrorReason, AccessResult } from './types'
 import { appendAgentTerminalOutput, clearAgentTerminalBuffer } from '../../agentTerminalBuffer'
-import { appendUserTerminalOutput } from '../../userTerminalBuffer'
 
 type ResolveSessionAccess = (sessionId: string) => AccessResult<StoredSession>
 
@@ -35,7 +34,16 @@ export function registerTerminalHandlers(socket: CliSocketWithData, deps: Termin
 
     const resolveOwnedEntry = (payload: { sessionId: string; terminalId: string }) => {
         const entry = terminalRegistry.get(payload.terminalId)
-        if (!entry || entry.cliSocketId !== socket.id || payload.sessionId !== entry.sessionId) return null
+        if (!entry) {
+            // A detached runner can outlive both the hub and the session. End
+            // deleted-session shells when output resumes after reconnection.
+            const access = resolveSessionAccess(payload.sessionId)
+            if (!access.ok && access.reason === 'not-found') {
+                socket.emit('terminal:close', { sessionId: payload.sessionId, terminalId: payload.terminalId })
+            }
+            return null
+        }
+        if (entry.cliSocketId !== socket.id || payload.sessionId !== entry.sessionId) return null
         const sessionAccess = resolveSessionAccess(payload.sessionId)
         if (!sessionAccess.ok) {
             emitAccessError('session', payload.sessionId, sessionAccess.reason)
@@ -53,9 +61,8 @@ export function registerTerminalHandlers(socket: CliSocketWithData, deps: Termin
 
     const forwardTerminalEvent = (event: string, payload: { sessionId: string; terminalId: string } & Record<string, unknown>) => {
         const owned = resolveOwnedTerminal(payload)
-        if (!owned) return false
+        if (!owned) return
         owned.terminalSocket.emit(event, payload)
-        return true
     }
 
     const ownsAgentSession = (sessionId: string): boolean => socket.rooms.has(`session:${sessionId}`)
@@ -66,9 +73,12 @@ export function registerTerminalHandlers(socket: CliSocketWithData, deps: Termin
         if (!parsed.success) {
             return
         }
-        if (forwardTerminalEvent('terminal:ready', parsed.data)) {
-            terminalRegistry.markActivity(parsed.data.terminalId)
-        }
+        forwardTerminalEvent('terminal:ready', parsed.data)
+    })
+
+    socket.on('terminal:replay', (data: unknown) => {
+        const parsed = terminalOutputSchema.safeParse(data)
+        if (parsed.success) forwardTerminalEvent('terminal:replay', parsed.data)
     })
 
     socket.on('terminal:output', (data: unknown) => {
@@ -76,13 +86,7 @@ export function registerTerminalHandlers(socket: CliSocketWithData, deps: Termin
         if (!parsed.success) {
             return
         }
-        const entry = resolveOwnedEntry(parsed.data)
-        if (!entry) return
-        terminalRegistry.markActivity(parsed.data.terminalId)
-        // Keep buffering while the web socket is detached so its replacement
-        // can replay everything the still-running PTY emitted in the gap.
-        appendUserTerminalOutput(parsed.data.sessionId, parsed.data.terminalId, parsed.data.data)
-        terminalNamespace.sockets.get(entry.socketId)?.emit('terminal:output', parsed.data)
+        forwardTerminalEvent('terminal:output', parsed.data)
     })
 
     socket.on('agent-terminal:output', (data: unknown) => {
@@ -131,8 +135,6 @@ export function registerTerminalHandlers(socket: CliSocketWithData, deps: Termin
         if (!entry || entry.sessionId !== parsed.data.sessionId || entry.cliSocketId !== socket.id) {
             return
         }
-        // remove() fires the registry's onRemove → clears this terminal's
-        // scrollback buffer (without touching the session's other terminals).
         terminalRegistry.remove(parsed.data.terminalId)
         const terminalSocket = terminalNamespace.sockets.get(entry.socketId)
         if (!terminalSocket) {
@@ -171,7 +173,8 @@ export function cleanupTerminalHandlers(socket: CliSocketWithData, deps: { termi
         const terminalSocket = deps.terminalNamespace.sockets.get(entry.socketId)
         terminalSocket?.emit('terminal:error', {
             terminalId: entry.terminalId,
-            message: 'CLI disconnected.'
+            message: 'Runner disconnected.',
+            recoverable: true
         })
     }
 }

@@ -2,7 +2,6 @@ import { beforeEach, describe, expect, it } from 'bun:test'
 import { registerTerminalHandlers } from './terminal'
 import { TerminalRegistry } from '../terminalRegistry'
 import { appendAgentTerminalOutput, clearAgentTerminalBuffer, getAgentTerminalReplay } from '../agentTerminalBuffer'
-import { appendUserTerminalOutput, clearUserTerminalBuffer } from '../userTerminalBuffer'
 import type { SocketServer, SocketWithData } from '../socketTypes'
 
 type EmittedEvent = {
@@ -83,14 +82,15 @@ function createHarness(options?: {
     const io = new FakeServer()
     const terminalSocket = new FakeSocket('terminal-socket')
     terminalSocket.data.namespace = 'default'
-    const terminalRegistry = new TerminalRegistry({ idleTimeoutMs: 0 })
+    const terminalRegistry = new TerminalRegistry()
     const cliNamespace = io.of('/cli')
 
     registerTerminalHandlers(terminalSocket as unknown as SocketWithData, {
         io: io as unknown as SocketServer,
         getSession: () => ({
             active: options?.sessionActive ?? true,
-            namespace: options?.sessionNamespace ?? 'default'
+            namespace: options?.sessionNamespace ?? 'default',
+            metadata: { machineId: 'machine-1', path: '/workspace' }
         }),
         terminalRegistry,
         maxTerminalsPerSocket: options?.maxTerminalsPerSocket ?? 4,
@@ -107,6 +107,7 @@ function connectCliSocket(cliNamespace: FakeNamespace, cliSocket: FakeSocket, se
     const room = cliNamespace.adapter.rooms.get(roomId) ?? new Set<string>()
     room.add(cliSocket.id)
     cliNamespace.adapter.rooms.set(roomId, room)
+    cliNamespace.adapter.rooms.set('machine:machine-1', room)
 }
 
 function lastEmit(socket: FakeSocket, event: string): EmittedEvent | undefined {
@@ -114,23 +115,13 @@ function lastEmit(socket: FakeSocket, event: string): EmittedEvent | undefined {
 }
 
 describe('terminal socket handlers', () => {
-    it('rejects terminal creation when session is inactive', () => {
-        const { terminalSocket, terminalRegistry } = createHarness({ sessionActive: false })
-
-        terminalSocket.trigger('terminal:create', {
-            sessionId: 'session-1',
-            terminalId: 'terminal-1',
-            cols: 80,
-            rows: 24
-        })
-
-        const errorEvent = lastEmit(terminalSocket, 'terminal:error')
-        expect(errorEvent).toBeDefined()
-        expect(errorEvent?.data).toEqual({
-            terminalId: 'terminal-1',
-            message: 'Session is inactive or unavailable.'
-        })
-        expect(terminalRegistry.get('terminal-1')).toBeNull()
+    it('can attach while the agent session is inactive', () => {
+        const { terminalSocket, cliNamespace, terminalRegistry } = createHarness({ sessionActive: false })
+        const runner = new FakeSocket('runner')
+        connectCliSocket(cliNamespace, runner, 'session-1')
+        terminalSocket.trigger('terminal:create', { sessionId: 'session-1', terminalId: 'terminal-1', cols: 80, rows: 24 })
+        expect(lastEmit(runner, 'runner-terminal:open')).toBeDefined()
+        expect(terminalRegistry.get('terminal-1')).not.toBeNull()
     })
 
     it('opens a terminal and forwards write/resize/close to the CLI socket', () => {
@@ -145,8 +136,9 @@ describe('terminal socket handlers', () => {
             rows: 40
         })
 
-        const openEvent = lastEmit(cliSocket, 'terminal:open')
+        const openEvent = lastEmit(cliSocket, 'runner-terminal:open')
         expect(openEvent?.data).toEqual({
+            directory: '/workspace',
             sessionId: 'session-1',
             terminalId: 'terminal-1',
             cols: 120,
@@ -189,43 +181,7 @@ describe('terminal socket handlers', () => {
         expect(terminalRegistry.get('terminal-1')).toBeNull()
     })
 
-    it('replays buffered output once when a replacement socket takes over the same terminal', () => {
-        clearUserTerminalBuffer('session-1', 'terminal-1')
-        clearUserTerminalBuffer('session-2', 'terminal-1')
-        appendUserTerminalOutput('session-1', 'terminal-1', 'session-one output')
-        appendUserTerminalOutput('session-2', 'terminal-1', 'other-session output')
-        const { io, terminalSocket, cliNamespace, terminalRegistry } = createHarness()
-        const cliSocket = new FakeSocket('cli-socket-1')
-        connectCliSocket(cliNamespace, cliSocket, 'session-1')
-        terminalSocket.trigger('terminal:create', {
-            sessionId: 'session-1', terminalId: 'terminal-1', cols: 80, rows: 24
-        })
-
-        const replacement = new FakeSocket('replacement-socket')
-        replacement.data.namespace = 'default'
-        registerTerminalHandlers(replacement as unknown as SocketWithData, {
-            io: io as unknown as SocketServer,
-            getSession: () => ({ active: true, namespace: 'default' }),
-            terminalRegistry,
-            maxTerminalsPerSocket: 4,
-            maxTerminalsPerSession: 4
-        })
-        replacement.trigger('terminal:create', {
-            sessionId: 'session-1', terminalId: 'terminal-1', cols: 80, rows: 24
-        })
-
-        const replayEvents = replacement.emitted.filter((entry) => entry.event === 'terminal:output')
-        expect(replayEvents).toEqual([{ event: 'terminal:output', data: {
-            terminalId: 'terminal-1', data: 'session-one output'
-        } }])
-        expect(replayEvents[0]?.data).not.toEqual(expect.objectContaining({ data: 'other-session output' }))
-        clearUserTerminalBuffer('session-1', 'terminal-1')
-        clearUserTerminalBuffer('session-2', 'terminal-1')
-    })
-
-    it('does not replay buffered output when the same socket repeats terminal:create', () => {
-        clearUserTerminalBuffer('session-1', 'terminal-1')
-        appendUserTerminalOutput('session-1', 'terminal-1', 'scrollback')
+    it('requests runner attachment when the same socket repeats terminal:create', () => {
         const { terminalSocket, cliNamespace } = createHarness()
         const cliSocket = new FakeSocket('cli-socket-1')
         connectCliSocket(cliNamespace, cliSocket, 'session-1')
@@ -233,13 +189,31 @@ describe('terminal socket handlers', () => {
 
         terminalSocket.trigger('terminal:create', create)
         terminalSocket.emitted.length = 0
+        cliSocket.emitted.length = 0
         terminalSocket.trigger('terminal:create', create)
 
+        expect(lastEmit(cliSocket, 'runner-terminal:open')?.data).toEqual({ ...create, directory: '/workspace' })
         expect(terminalSocket.emitted.filter((entry) => entry.event === 'terminal:output')).toHaveLength(0)
-        clearUserTerminalBuffer('session-1', 'terminal-1')
     })
 
-    it('preserves the terminal and replays scrollback after a transient socket disconnect', () => {
+    it('releases the session quota across repeated explicit terminal exits', () => {
+        const { terminalSocket, cliNamespace, terminalRegistry } = createHarness({ maxTerminalsPerSession: 1 })
+        const cliSocket = new FakeSocket('cli-socket-1')
+        connectCliSocket(cliNamespace, cliSocket, 'session-1')
+        for (let index = 0; index < 8; index++) {
+            const terminalId = `terminal-${index}`
+            terminalSocket.trigger('terminal:create', {
+                sessionId: 'session-1', terminalId, cols: 80, rows: 24
+            })
+            expect(terminalRegistry.countForSession('session-1')).toBe(1)
+            terminalSocket.trigger('terminal:close', { terminalId })
+            expect(lastEmit(cliSocket, 'terminal:close')?.data).toEqual({ sessionId: 'session-1', terminalId })
+            expect(terminalRegistry.countForSession('session-1')).toBe(0)
+        }
+        expect(lastEmit(terminalSocket, 'terminal:error')).toBeUndefined()
+    })
+
+    it('preserves the terminal and requests runner attachment after a socket disconnect', () => {
         const { io, terminalSocket, cliNamespace, terminalRegistry } = createHarness()
         const cliSocket = new FakeSocket('cli-socket-1')
         connectCliSocket(cliNamespace, cliSocket, 'session-1')
@@ -251,8 +225,7 @@ describe('terminal socket handlers', () => {
             rows: 24
         })
 
-        appendUserTerminalOutput('session-1', 'terminal-1', 'scrollback')
-
+        cliSocket.emitted.length = 0
         terminalSocket.trigger('disconnect')
 
         expect(lastEmit(cliSocket, 'terminal:close')).toBeUndefined()
@@ -262,7 +235,7 @@ describe('terminal socket handlers', () => {
         reconnectedSocket.data.namespace = 'default'
         registerTerminalHandlers(reconnectedSocket as unknown as SocketWithData, {
             io: io as unknown as SocketServer,
-            getSession: () => ({ active: true, namespace: 'default' }),
+            getSession: () => ({ active: true, namespace: 'default', metadata: { machineId: 'machine-1', path: '/workspace' } }),
             terminalRegistry,
             maxTerminalsPerSocket: 4,
             maxTerminalsPerSession: 4
@@ -274,11 +247,61 @@ describe('terminal socket handlers', () => {
             rows: 24
         })
 
-        expect(lastEmit(reconnectedSocket, 'terminal:output')?.data).toEqual({
-            terminalId: 'terminal-1',
-            data: 'scrollback'
+        expect(lastEmit(reconnectedSocket, 'terminal:output')).toBeUndefined()
+        expect(lastEmit(cliSocket, 'runner-terminal:open')?.data).toEqual({
+            sessionId: 'session-1', terminalId: 'terminal-1', directory: '/workspace', cols: 90, rows: 24
         })
-        clearUserTerminalBuffer('session-1', 'terminal-1')
+        expect(terminalRegistry.get('terminal-1')?.socketId).toBe(reconnectedSocket.id)
+    })
+
+    it('requires explicit takeover and prevents the old viewer sending input', () => {
+        const { io, terminalSocket, cliNamespace, terminalRegistry } = createHarness()
+        const runner = new FakeSocket('runner')
+        connectCliSocket(cliNamespace, runner, 'session-1')
+        io.of('/terminal').sockets.set(terminalSocket.id, terminalSocket)
+        const request = { sessionId: 'session-1', terminalId: 'user-session-1', cols: 80, rows: 24 }
+        terminalSocket.trigger('terminal:create', request)
+        const second = new FakeSocket('second-device')
+        second.data.namespace = 'default'
+        io.of('/terminal').sockets.set(second.id, second)
+        registerTerminalHandlers(second as unknown as SocketWithData, {
+            io: io as unknown as SocketServer,
+            getSession: () => ({ active: false, namespace: 'default', metadata: { machineId: 'machine-1', path: '/workspace' } }),
+            terminalRegistry, maxTerminalsPerSocket: 4, maxTerminalsPerSession: 4,
+        })
+        second.trigger('terminal:create', request)
+        expect(lastEmit(second, 'terminal:occupied')).toBeDefined()
+        expect(terminalRegistry.get(request.terminalId)?.socketId).toBe(terminalSocket.id)
+        second.trigger('terminal:create', { ...request, takeover: true })
+        expect(lastEmit(terminalSocket, 'terminal:occupied')).toBeDefined()
+        expect(terminalRegistry.get(request.terminalId)?.socketId).toBe(second.id)
+        terminalSocket.trigger('terminal:write', { terminalId: request.terminalId, data: 'wrong' })
+        expect(lastEmit(runner, 'terminal:write')).toBeUndefined()
+        second.trigger('terminal:write', { terminalId: request.terminalId, data: 'right' })
+        expect(lastEmit(runner, 'terminal:write')?.data).toEqual({ sessionId: 'session-1', terminalId: request.terminalId, data: 'right' })
+    })
+
+    it('does not notify or steal a different session terminal even with takeover requested', () => {
+        const { io, terminalSocket, cliNamespace, terminalRegistry } = createHarness()
+        const runner = new FakeSocket('runner')
+        connectCliSocket(cliNamespace, runner, 'session-1')
+        const victim = new FakeSocket('victim')
+        io.of('/terminal').sockets.set(victim.id, victim)
+        terminalRegistry.register('foreign-terminal', 'foreign-session', victim.id, runner.id)
+        terminalSocket.trigger('terminal:create', { sessionId: 'session-1', terminalId: 'foreign-terminal', cols: 80, rows: 24, takeover: true })
+        expect(victim.emitted).toEqual([])
+        expect(terminalRegistry.get('foreign-terminal')?.socketId).toBe(victim.id)
+        expect(lastEmit(runner, 'runner-terminal:open')).toBeUndefined()
+    })
+
+    it('denies terminal attachment across namespaces and retries a missing runner', () => {
+        const foreign = createHarness({ sessionNamespace: 'other' })
+        foreign.terminalSocket.trigger('terminal:create', { sessionId: 's1', terminalId: 'user-s1', cols: 80, rows: 24 })
+        expect(foreign.terminalRegistry.get('user-s1')).toBeNull()
+        expect(lastEmit(foreign.terminalSocket, 'terminal:error')?.data).toEqual({ terminalId: 'user-s1', message: 'Session is unavailable.' })
+        const disconnected = createHarness()
+        disconnected.terminalSocket.trigger('terminal:create', { sessionId: 's1', terminalId: 'user-s1', cols: 80, rows: 24 })
+        expect(lastEmit(disconnected.terminalSocket, 'terminal:error')?.data).toMatchObject({ recoverable: true })
     })
 
     it('joins terminal socket to session room on create', () => {

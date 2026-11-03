@@ -17,10 +17,6 @@ import {
     AgentTerminalInputPayloadSchema,
     AgentTerminalRefreshPayloadSchema,
     AgentTerminalResizePayloadSchema,
-    TerminalClosePayloadSchema,
-    TerminalOpenPayloadSchema,
-    TerminalResizePayloadSchema,
-    TerminalWritePayloadSchema
 } from '@hapi/protocol'
 import type {
     AgentState,
@@ -37,7 +33,6 @@ import { AgentStateSchema, CliMessagesResponseSchema, MetadataSchema, UserMessag
 import { RpcHandlerManager } from './rpc/RpcHandlerManager'
 import { registerCommonHandlers } from '../modules/common/registerCommonHandlers'
 import { cleanupUploadDir, preserveUploadDirOnExit } from '../modules/common/handlers/uploads'
-import { TerminalManager } from '@/terminal/TerminalManager'
 import { applyVersionedAck } from './versionedUpdate'
 import { buildHubRequestHeaders, buildSocketIoExtraHeaderOptions } from './hubExtraHeaders'
 import { extractRawUserTextContent, isExternalUserMessage } from '@/claude/utils/transcriptEntry'
@@ -225,7 +220,6 @@ export class ApiSessionClient extends EventEmitter {
     // Replayed on (re)connect: a volatile heartbeat sent while disconnected is dropped (#2053).
     private latestKeepAlive: Omit<Parameters<ClientToServerEvents['session-alive']>[0], 'sid' | 'time'> | null = null
     readonly rpcHandlerManager: RpcHandlerManager
-    private readonly terminalManager: TerminalManager
     private agentTerminalResize: ((cols: number, rows: number) => void) | null = null
     // Writes raw keystroke(s) from a web viewer into the agent PTY (interactive
     // TUI navigation). Null until the agent is spawned and after it exits.
@@ -294,15 +288,6 @@ export class ApiSessionClient extends EventEmitter {
             ...buildSocketIoExtraHeaderOptions()
         })
 
-        this.terminalManager = new TerminalManager({
-            sessionId: this.sessionId,
-            getSessionPath: () => this.metadata?.path ?? null,
-            onReady: (payload) => this.socket.emit('terminal:ready', payload),
-            onOutput: (payload) => this.socket.emit('terminal:output', payload),
-            onExit: (payload) => this.socket.emit('terminal:exit', payload),
-            onError: (payload) => this.socket.emit('terminal:error', payload)
-        })
-
         this.socket.on('connect', () => {
             logger.debug('Socket connected successfully')
             this.emit('connection-start')
@@ -345,7 +330,6 @@ if (isReconnect) {
         this.socket.on('disconnect', (reason) => {
             logger.debug('[API] Socket disconnected:', reason)
             this.rpcHandlerManager.onSocketDisconnect()
-            this.terminalManager.closeAll()
             if (!this.allowReconnect) {
                 try {
                     this.socket.io.opts.reconnection = false
@@ -380,22 +364,6 @@ if (isReconnect) {
             }
             handler(parsed.data)
         }
-
-        this.socket.on('terminal:open', handleTerminalEvent(TerminalOpenPayloadSchema, (payload) => {
-            this.terminalManager.create(payload.terminalId, payload.cols, payload.rows)
-        }))
-
-        this.socket.on('terminal:write', handleTerminalEvent(TerminalWritePayloadSchema, (payload) => {
-            this.terminalManager.write(payload.terminalId, payload.data)
-        }))
-
-        this.socket.on('terminal:resize', handleTerminalEvent(TerminalResizePayloadSchema, (payload) => {
-            this.terminalManager.resize(payload.terminalId, payload.cols, payload.rows)
-        }))
-
-        this.socket.on('terminal:close', handleTerminalEvent(TerminalClosePayloadSchema, (payload) => {
-            this.terminalManager.close(payload.terminalId)
-        }))
 
         // Agent-terminal viewer: resize the agent PTY to the viewer's size, and
         // force a repaint when a viewer (re)subscribes so it sees the live screen
@@ -1779,7 +1747,6 @@ if (isReconnect) {
         this.agentTerminalActive = false
         this.latestKeepAlive = null
         this.rpcHandlerManager.onSocketDisconnect()
-        this.terminalManager.closeAll()
         this.socket.disconnect()
     }
 }

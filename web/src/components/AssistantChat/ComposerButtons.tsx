@@ -517,6 +517,7 @@ function ScratchlistToggleButton(props: {
  * then performs the navigation they originally wanted.
  */
 function TerminalButton(props: {
+    open?: boolean
     label: string
     onTerminal: () => void
     disabled: boolean
@@ -532,7 +533,7 @@ function TerminalButton(props: {
                 type="button"
                 aria-label={props.label}
                 title={props.label}
-                className="relative flex h-8 w-8 items-center justify-center rounded-full text-[var(--app-fg)]/60 transition-colors hover:bg-[var(--app-bg)] hover:text-emerald-500 disabled:cursor-not-allowed disabled:opacity-50"
+                className={`relative flex h-8 w-8 items-center justify-center rounded-full transition-colors hover:bg-[var(--app-bg)] disabled:cursor-not-allowed disabled:opacity-50 ${props.open ? 'text-[var(--app-badge-success-text)]' : 'text-[var(--app-fg)]/60 hover:text-[var(--app-fg)]'}`}
                 onClick={() => {
                     if (fue.status !== 'acknowledged') {
                         fue.engage()
@@ -801,6 +802,7 @@ export function ComposerButtons(props: {
     showTerminalButton: boolean
     terminalDisabled: boolean
     terminalLabel: string
+    terminalOpen?: boolean
     onTerminal: () => void
     showAbortButton: boolean
     abortDisabled: boolean
@@ -1003,6 +1005,7 @@ export function ComposerButtons(props: {
                 {props.showTerminalButton ? (
                     <TerminalButton
                         label={props.terminalLabel}
+                        open={props.terminalOpen}
                         onTerminal={props.onTerminal}
                         disabled={props.terminalDisabled}
                     />

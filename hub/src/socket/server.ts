@@ -7,13 +7,12 @@ import { getConfiguration } from '../configuration'
 import { constantTimeEquals } from '../utils/crypto'
 import { parseAccessToken } from '../utils/accessToken'
 import { registerCliHandlers } from './handlers/cli'
-import { registerTerminalHandlers } from './handlers/terminal'
+import { registerTerminalHandlers, type TerminalHandlersDeps } from './handlers/terminal'
 import { RpcRegistry } from './rpcRegistry'
 import { SOCKET_MAX_HTTP_BUFFER_SIZE } from './socketLimits'
 import type { BackgroundTask } from '@hapi/protocol/types'
 import type { SyncEvent } from '../sync/syncEngine'
 import { TerminalRegistry } from './terminalRegistry'
-import { clearUserTerminalBuffer } from './userTerminalBuffer'
 import type { CliSocketWithData, SocketData, SocketServer } from './socketTypes'
 
 const jwtPayloadSchema = z.object({
@@ -21,7 +20,6 @@ const jwtPayloadSchema = z.object({
     ns: z.string()
 })
 
-const DEFAULT_IDLE_TIMEOUT_MS = 15 * 60_000
 const DEFAULT_MAX_TERMINALS = 4
 
 function resolveEnvNumber(name: string, fallback: number): number {
@@ -37,7 +35,7 @@ export type SocketServerDeps = {
     store: Store
     jwtSecret: Uint8Array
     corsOrigins?: string[]
-    getSession?: (sessionId: string) => { active: boolean; namespace: string } | null
+    getSession?: TerminalHandlersDeps['getSession']
     onWebappEvent?: (event: SyncEvent) => void
     onSessionAlive?: (payload: { sid: string; time: number; thinking?: boolean; mode?: 'local' | 'remote' }) => void
     onSessionReady?: (payload: { sid: string; time: number }) => void
@@ -55,6 +53,7 @@ export function createSocketServer(deps: SocketServerDeps): {
     io: SocketServer
     engine: Engine
     rpcRegistry: RpcRegistry
+    closeSessionTerminals: (sessionId: string, namespace?: string) => void
 } {
     const configuration = getConfiguration()
     const corsOrigins = deps.corsOrigins ?? configuration.corsOrigins
@@ -86,32 +85,13 @@ export function createSocketServer(deps: SocketServerDeps): {
     io.bind(engine)
 
     const rpcRegistry = new RpcRegistry()
-    const idleTimeoutMs = resolveEnvNumber('HAPI_TERMINAL_IDLE_TIMEOUT_MS', DEFAULT_IDLE_TIMEOUT_MS)
     const maxTerminals = resolveEnvNumber('HAPI_TERMINAL_MAX_TERMINALS', DEFAULT_MAX_TERMINALS)
     const maxTerminalsPerSocket = maxTerminals
     const maxTerminalsPerSession = maxTerminals
     const cliNs = io.of('/cli')
     const terminalNs = io.of('/terminal')
-    const terminalRegistry = new TerminalRegistry({
-        idleTimeoutMs,
-        // Release the per-terminal scrollback buffer whenever a terminal is
-        // genuinely removed (close / idle / CLI gone) so it
-        // doesn't accumulate in the hub for the process's life. Reconnect
-        // re-registers skip this (remove(id, false)) to keep their buffer.
-        onRemove: (entry) => clearUserTerminalBuffer(entry.sessionId, entry.terminalId),
-        onIdle: (entry) => {
-            const terminalSocket = terminalNs.sockets.get(entry.socketId)
-            terminalSocket?.emit('terminal:error', {
-                terminalId: entry.terminalId,
-                message: 'Terminal closed due to inactivity.'
-            })
-            const cliSocket = cliNs.sockets.get(entry.cliSocketId)
-            cliSocket?.emit('terminal:close', {
-                sessionId: entry.sessionId,
-                terminalId: entry.terminalId
-            })
-        }
-    })
+    // The runner owns expiry and the shell. Transport disconnect only detaches.
+    const terminalRegistry = new TerminalRegistry()
 
     cliNs.use((socket, next) => {
         const auth = socket.handshake.auth as Record<string, unknown> | undefined
@@ -172,5 +152,18 @@ export function createSocketServer(deps: SocketServerDeps): {
         maxTerminalsPerSession
     }))
 
-    return { io, engine, rpcRegistry }
+    const closeSessionTerminals = (sessionId: string, namespace?: string) => {
+        for (const entry of terminalRegistry.removeBySession(sessionId)) {
+            cliNs.sockets.get(entry.cliSocketId)?.emit('terminal:close', { sessionId, terminalId: entry.terminalId })
+            terminalNs.sockets.get(entry.socketId)?.emit('terminal:exit', { terminalId: entry.terminalId, code: null, signal: null })
+        }
+        // A hub restart may have discarded the viewer registry. The runner is
+        // still authoritative for its shells, including those with no viewers.
+        if (namespace) for (const socket of cliNs.sockets.values()) {
+            if (socket.data.namespace === namespace && [...socket.rooms].some(room => room.startsWith('machine:'))) {
+                socket.emit('terminal:close', { sessionId, terminalId: `user-${sessionId}` })
+            }
+        }
+    }
+    return { io, engine, rpcRegistry, closeSessionTerminals }
 }

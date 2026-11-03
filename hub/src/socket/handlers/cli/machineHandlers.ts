@@ -1,4 +1,5 @@
 import type { ClientToServerEvents } from '@hapi/protocol'
+import { RunnerStateSchema } from '@hapi/protocol/schemas'
 import { z } from 'zod'
 import { randomUUID } from 'node:crypto'
 import type { Store, StoredMachine } from '../../../store'
@@ -154,6 +155,19 @@ export function registerMachineHandlers(socket: CliSocketWithData, deps: Machine
             }
             socket.to(`machine:${id}`).emit('update', update)
             onWebappEvent?.({ type: 'machine-updated', machineId: id })
+
+            // Runners advertise retained shells on every reconnect and when
+            // their inventory changes. A session may have been deleted while
+            // this runner was offline, so reconcile even silent shells with
+            // no viewer or idle expiry. Existing inactive sessions keep theirs.
+            const state = RunnerStateSchema.safeParse(runnerState)
+            if (state.success && socket.rooms.has(`machine:${id}`)) {
+                for (const sessionId of new Set(state.data.terminalSessionIds ?? [])) {
+                    if (!store.sessions.getSessionByNamespace(sessionId, machineAccess.value.namespace)) {
+                        socket.emit('terminal:close', { sessionId, terminalId: `user-${sessionId}` })
+                    }
+                }
+            }
         }
     }
 
