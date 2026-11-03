@@ -224,6 +224,12 @@ export function SessionRowSummary(props: {
         lastSeenAt: getSessionLastSeenAt(s.id),
         manualUnreadAt: getSessionManualUnreadAt(s.id, s.readState),
     })
+    // Active output colors the spinner immediately; the unread rail still
+    // waits for turn completion through the ordinary unread predicate.
+    const activityUnread = sessionIsUnread({ ...s, thinking: false }, {
+        lastSeenAt: getSessionLastSeenAt(s.id),
+        manualUnreadAt: getSessionManualUnreadAt(s.id, s.readState),
+    })
     const requestKind = urgentAttention
         ? attention.kind as 'permission' | 'input'
         : s.active && (s.pendingRequestsCount ?? 0) > 0
@@ -271,7 +277,14 @@ export function SessionRowSummary(props: {
     )
 
     return (
-        <div className={`flex w-full min-w-0 items-center gap-2.5 ${className ?? ''}`}>
+        <div className={`relative flex w-full min-w-0 items-center gap-2.5 ${className ?? ''}`}>
+            {isUnread ? (
+                <span
+                    aria-hidden="true"
+                    data-testid="session-unread-indicator"
+                    className="absolute -left-2 top-1 bottom-1 w-0.5 rounded bg-[var(--app-link)]"
+                />
+            ) : null}
             {attention?.kind === 'background' && nestedTooltips && attentionId ? (
                 <SessionAttentionIndicator
                     attention={attention}
@@ -307,12 +320,12 @@ export function SessionRowSummary(props: {
                         ) : null}
                         {hasRunningWork ? (
                             <span data-testid="session-activity" data-activity={hasForegroundWork ? 'foreground' : 'background'} role="img" aria-label={activityLabel} title={activityLabel} className="inline-flex shrink-0">
-                                <LoaderIcon ref={activityRef} className={`h-3.5 w-3.5 ${isUnread ? 'text-blue-500' : 'text-[var(--app-hint)]'}`} />
+                                <LoaderIcon ref={activityRef} className={`h-3.5 w-3.5 ${activityUnread ? 'text-blue-500' : 'text-[var(--app-hint)]'}`} />
                             </span>
                         ) : isUnread && !requestKind ? (
                             <span data-testid="session-unread" className="h-2 w-2 shrink-0 rounded-full bg-[var(--app-fg)]" aria-hidden="true" />
                         ) : null}
-                        {isUnread ? (
+                        {activityUnread ? (
                             <span id={attention?.kind === 'unread' && nestedTooltips ? attentionId : undefined} className="sr-only">
                                 {t('session.item.newActivity')}
                             </span>

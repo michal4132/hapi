@@ -104,9 +104,10 @@ describe('durable session read state', () => {
         expect(getUnreadSessionCount([{ id: 's', contentRevision: 3, readState: server(3, 3, true) }])).toBe(1)
     })
 
-    it('counts running output and hides only a followed tail until it is acknowledged', () => {
+    it('defers running output without acknowledging it and preserves manual unread', () => {
         const row = { id: 's', contentRevision: 2, active: true, thinking: true }
-        expect(getUnreadSessionCount([row])).toBe(1)
+        expect(getUnreadSessionCount([row])).toBe(0)
+        expect(getUnreadSessionCount([{ ...row, thinking: false }])).toBe(1)
         const release = followSessionTail('s')
         const again = followSessionTail('s')
         expect(getUnreadSessionCount([row])).toBe(0)
@@ -118,7 +119,8 @@ describe('durable session read state', () => {
         again()
         expect(markAllSessionsSeen([row])).toBe(1)
         expect(getSessionLastSeenAt('s')).toBe(2)
-        expect(getUnreadSessionCount([{ ...row, contentRevision: 3 }])).toBe(1)
+        expect(getUnreadSessionCount([{ ...row, contentRevision: 3 }])).toBe(0)
+        expect(getUnreadSessionCount([{ ...row, contentRevision: 3, thinking: false }])).toBe(1)
     })
 
     it('does not claim a read when durable storage fails', () => {
@@ -128,6 +130,7 @@ describe('durable session read state', () => {
     })
 
     it('retries the persisted operation and preserves a newer operation during acknowledgement', async () => {
+        vi.stubGlobal('crypto', { getRandomValues: crypto.getRandomValues.bind(crypto) })
         markSessionSeen('s', 3)
         let resolve!: (value: { readState: SessionReadState }) => void
         const sent: SessionReadStateRequest[] = []

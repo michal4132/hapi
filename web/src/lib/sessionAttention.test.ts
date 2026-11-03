@@ -120,15 +120,15 @@ describe('classifySessionAttention', () => {
         expect(attention).toEqual({ kind: 'unread' })
     })
 
-    it('shows unseen output while the session is thinking', () => {
+    it('defers unseen output until the session finishes thinking', () => {
         expect(classifySessionAttention(
             makeSummary({ id: 'generating', thinking: true, contentRevision: 5000 }),
             { selected: false, lastSeenAt: 1000 }
-        )).toEqual({ kind: 'unread' })
+        )).toBeNull()
     })
 
     it('does not flash ordinary unread for a chat following its tail', () => {
-        const summary = makeSummary({ id: 'followed', thinking: true, contentRevision: 5000 })
+        const summary = makeSummary({ id: 'followed', thinking: false, contentRevision: 5000 })
         const release = followSessionTail(summary.id)
         try {
             expect(classifySessionAttention(summary, { selected: true, lastSeenAt: 1000 })).toBeNull()
@@ -207,11 +207,11 @@ describe('sessionIsUnread', () => {
         )).toBe(false)
     })
 
-    it('is true for output received while the session is thinking', () => {
-        expect(sessionIsUnread(
-            makeSummary({ id: 'generating', thinking: true, contentRevision: 5000 }),
-            { lastSeenAt: 1000 }
-        )).toBe(true)
+    it('shows unread after completion without acknowledging intermediate output', () => {
+        const summary = makeSummary({ id: 'generating', thinking: true, contentRevision: 5000 })
+        expect(sessionIsUnread(summary, { lastSeenAt: 1000 })).toBe(false)
+        expect(sessionIsUnread({ ...summary, thinking: false }, { lastSeenAt: 1000 })).toBe(true)
+        expect(sessionIsUnread({ ...summary, thinking: false }, { lastSeenAt: 5000 })).toBe(false)
     })
 
     it('allows unread activity from an inactive session with a stale thinking flag', () => {

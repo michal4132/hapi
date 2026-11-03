@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react'
 import { EMPTY_READ_STATE, mergeReadState, type SessionReadState, type SessionReadStateRequest } from '@hapi/protocol'
 import { randomId } from '@/lib/randomId'
 
-type SessionInput = { id: string; contentRevision?: number; readState?: SessionReadState }
+type SessionInput = { active?: boolean; thinking?: boolean; id: string; contentRevision?: number; readState?: SessionReadState }
 type ReadRequest = Extract<SessionReadStateRequest, { type: 'read' }>
 type Pending = { id: string; request: SessionReadStateRequest; onUnreadConflict?: ReadRequest; manualReadFrom?: number }
 type Entry = { server: SessionReadState; pending?: Pending }
@@ -212,9 +212,11 @@ export function followSessionTail(sessionId: string): () => void {
         notify()
     }
 }
-/** Display only; running sessions count too. Never acknowledges content. */
+/** Defer ordinary unread until the turn finishes. Never acknowledges content. */
 export function hasUnseenContent(session: SessionInput, readRevision: number): boolean {
-    return !tailFollowers.has(session.id) && (session.contentRevision ?? 0) > readRevision
+    return !(session.active && session.thinking)
+        && !tailFollowers.has(session.id)
+        && (session.contentRevision ?? 0) > readRevision
 }
 
 export function getSessionLastSeenAt(sessionId: string): number { return effective(readStore()[sessionId]).readRevision }

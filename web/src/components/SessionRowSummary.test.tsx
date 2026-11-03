@@ -179,7 +179,7 @@ describe('SessionRowSummary background status', () => {
             </I18nProvider>
         )
 
-        expect(screen.queryByText('New activity')).not.toBeInTheDocument()
+        expect(screen.queryByText('Unread')).not.toBeInTheDocument()
         expect(screen.getByText('Background demo')).toHaveClass('font-normal')
 
         markSessionUnread(session.id)
@@ -194,6 +194,45 @@ describe('SessionRowSummary background status', () => {
         )
 
         expectUnread()
+    })
+
+    it.each([false, true])('clears the unread indicator after reading in detailed mode %s', (showDetailedStatus) => {
+        const session = makeSummary({ updatedAt: 2_000, backgroundTaskCount: 0 })
+        const row = (lastSeenVersion: number) => (
+            <I18nProvider>
+                <SessionRowSummary session={session} showDetailedStatus={showDetailedStatus} lastSeenVersion={lastSeenVersion} />
+            </I18nProvider>
+        )
+        const view = render(row(0))
+        expectUnread()
+
+        markSessionSeen(session.id, 2_000)
+        view.rerender(row(1))
+        expect(screen.queryByText('Unread')).not.toBeInTheDocument()
+        expect(screen.queryByTestId('session-unread-indicator')).not.toBeInTheDocument()
+        expect(screen.getByText('Background demo')).toHaveClass('font-normal')
+    })
+
+    it.each(['permission', 'input'] as const)('shows unread alongside a pending %s request', (kind) => {
+        render(
+            <I18nProvider>
+                <SessionRowSummary
+                    session={makeSummary({
+                        updatedAt: 2_000,
+                        backgroundTaskCount: 0,
+                        pendingRequestsCount: 1,
+                        pendingRequestKinds: [kind],
+                        pendingRequests: [{ id: 'r1', kind, tool: 'Bash', since: 0 }],
+                    })}
+                    attentionTooltipId="request-tooltip"
+                />
+            </I18nProvider>
+        )
+        expectUnread()
+        expect(screen.getByRole('tooltip', { hidden: true })).toHaveTextContent(
+            kind === 'permission' ? 'Approval required' : 'Awaiting your answer'
+        )
+        expect(document.querySelectorAll('#request-tooltip')).toHaveLength(1)
     })
 
     it('keeps an explicit unread mark across newer activity', () => {
@@ -321,13 +360,13 @@ describe('SessionRowSummary background status', () => {
         expect(idle.querySelector('[data-testid="session-activity"]')).toBeNull()
     })
 
-    it('shows and clears the unread dot in standard session rows', () => {
+    it('shows and clears the unread rail in standard session rows', () => {
         const session = makeSummary({ id: 'standard-unread', backgroundTaskCount: 0, contentRevision: 5 })
         const view = render(<I18nProvider><SessionRowSummary session={session} showDetailedStatus={false} lastSeenVersion={0} /></I18nProvider>)
-        expect(screen.getByTestId('session-unread')).toBeInTheDocument()
+        expect(screen.getByTestId('session-unread-indicator')).toBeInTheDocument()
         markSessionSeen(session.id, 5)
         view.rerender(<I18nProvider><SessionRowSummary session={session} showDetailedStatus={false} lastSeenVersion={1} /></I18nProvider>)
-        expect(screen.queryByTestId('session-unread')).toBeNull()
+        expect(screen.queryByTestId('session-unread-indicator')).toBeNull()
     })
 
     it('shows pending requests as an amber symbol, not a dot', () => {
@@ -705,6 +744,8 @@ describe('SessionRowSummary combined activity and unread indicator', () => {
 
 function expectUnread() {
     expect(screen.getByText('New activity')).toHaveClass('sr-only')
+    expect(screen.getByTestId('session-unread-indicator')).toBeVisible()
+    expect(screen.getByTestId('session-unread-indicator')).toHaveAttribute('aria-hidden', 'true')
     expect(screen.getByText(/demo|Background/, { selector: '[title]' })).toHaveClass('font-semibold')
 }
 

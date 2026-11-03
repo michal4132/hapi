@@ -82,11 +82,11 @@ describe('useAppBadge', () => {
         )).toBe(1)
     })
 
-    it('counts unseen output while a session is generating', () => {
+    it('excludes unseen output while a session is generating', () => {
         expect(countUnreadSessions(
             [createSession('session-a', 11, true)],
             { 'session-a': 10 },
-        )).toBe(1)
+        )).toBe(0)
     })
 
     it('preserves a manually marked unread session while it is generating', () => {
