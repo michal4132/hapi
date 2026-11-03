@@ -130,6 +130,8 @@ describe('AskUserQuestionFooter draft persistence (hapi#1734)', () => {
         fireEvent.click(screen.getByRole('button', { name: 'tool.submit' }))
         await vi.waitFor(() => expect(approvePermission).toHaveBeenCalled())
 
+        await vi.waitFor(() => expect(screen.queryByRole('button', { name: 'tool.submit' })).not.toBeInTheDocument())
+
         // Re-mount the same session/tool pair as if the widget were shown again
         rerender(<SessionKeyedWrapper sessionId="session-A" tool={tool} />)
         expect(screen.getByRole('radio', { name: /Alpha/ })).toHaveAttribute('aria-checked', 'false')
@@ -142,6 +144,7 @@ describe('AskUserQuestionFooter draft persistence (hapi#1734)', () => {
         fireEvent.click(screen.getByRole('radio', { name: /Alpha/ }))
         fireEvent.click(screen.getByRole('button', { name: 'tool.skip' }))
         await vi.waitFor(() => expect(denyPermission).toHaveBeenCalledTimes(1))
+        await vi.waitFor(() => expect(screen.queryByRole('button', { name: 'tool.skip' })).not.toBeInTheDocument())
         expect(denyPermission).toHaveBeenCalledWith('session-A', 'permission-1')
         expect(approvePermission).not.toHaveBeenCalled()
 

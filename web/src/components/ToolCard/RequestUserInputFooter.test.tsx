@@ -52,12 +52,15 @@ function makeTool(input: unknown): ChatToolCall {
 
 describe('RequestUserInputFooter', () => {
     it('dismisses only the optional request without validating or submitting answers', async () => {
-        const { props, denyPermission, approvePermission } = renderFooter({ isBlocking: false, questions: [choice] })
+        const { props, rerender, denyPermission, approvePermission } = renderFooter({ isBlocking: false, questions: [choice] })
         fireEvent.click(screen.getByRole('button', { name: 'button.dismiss' }))
         await waitFor(() => expect(props.onDone).toHaveBeenCalledOnce())
         expect(denyPermission).toHaveBeenCalledExactlyOnceWith('session-1', 'permission-1')
         expect(approvePermission).not.toHaveBeenCalled()
         expect(screen.queryByText('tool.selectOption')).not.toBeInTheDocument()
+        rerender(<RequestUserInputFooter {...props} tool={{ ...props.tool }} />)
+        expect(screen.queryByRole('button', { name: 'button.dismiss' })).not.toBeInTheDocument()
+        expect(screen.queryByRole('button', { name: 'tool.submit' })).not.toBeInTheDocument()
     })
 
     it.each([true, undefined, 'false'])('does not offer dismissal without explicit non-blocking status (%s)', (isBlocking) => {
@@ -84,6 +87,16 @@ describe('RequestUserInputFooter', () => {
         fireEvent.click(screen.getByRole('button', { name: 'button.dismiss' }))
         expect(denyPermission).toHaveBeenCalledOnce()
         expect(approvePermission).not.toHaveBeenCalled()
+    })
+
+    it('removes submitted controls even when the permission prop remains pending', async () => {
+        const { props, rerender, approvePermission } = renderFooter()
+        fireEvent.click(screen.getByRole('radio', { name: /Alpha/ }))
+        fireEvent.click(screen.getByRole('button', { name: 'tool.submit' }))
+        await waitFor(() => expect(screen.queryByRole('button', { name: 'tool.submit' })).not.toBeInTheDocument())
+        rerender(<RequestUserInputFooter {...props} tool={{ ...props.tool }} />)
+        expect(screen.queryByRole('button', { name: 'tool.submit' })).not.toBeInTheDocument()
+        expect(approvePermission).toHaveBeenCalledTimes(1)
     })
 
     it.each(['', ' \n ', '  自定义\n说明  '])('focuses notes without submitting and posts canonical values (%j)', async (note) => {

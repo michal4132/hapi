@@ -1,3 +1,4 @@
+import { useQuestionSubmission } from '@/hooks/useQuestionSubmission'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '@/api/client'
 import type { ChatToolCall } from '@/chat/types'
@@ -49,7 +50,8 @@ export function RequestUserInputFooter(props: {
     const [step, setStep] = useState(0)
     const [stateByQuestion, setStateByQuestion] = useState<Record<string, QuestionState>>({})
 
-    const [loading, setLoading] = useState(false)
+    const submission = useQuestionSubmission(props.api, props.sessionId, permission?.id)
+    const loading = submission.status === 'submitting'
     const [error, setError] = useState<string | null>(null)
     const noteRef = useRef<HTMLTextAreaElement>(null)
     const shouldFocusNoteRef = useRef(false)
@@ -66,7 +68,6 @@ export function RequestUserInputFooter(props: {
             }
         }
         setStateByQuestion(initial)
-        setLoading(false)
         setError(null)
         shouldFocusNoteRef.current = false
     }, [props.tool.id])
@@ -78,15 +79,17 @@ export function RequestUserInputFooter(props: {
     })
 
     if (!permission || permission.status !== 'pending') return null
+    if (submission.status === 'submitted') return null
+    if (submission.status === 'gone') return <div role="status" className="mt-3 text-xs text-[var(--app-hint)]">{t('tool.questionNoLongerActive')}</div>
     if (!isRequestUserInputToolName(props.tool.name)) return null
 
     const run = async (action: () => Promise<void>, hapticType: 'success' | 'error') => {
         if (props.disabled) return
         setError(null)
         try {
-            await action()
-            haptic.notification(hapticType)
-            props.onDone()
+            const result = await submission.submit(action, props.onDone)
+            if (!result) return
+            if (result === 'submitted') haptic.notification(hapticType)
         } catch (e) {
             haptic.notification('error')
             setError(e instanceof Error ? e.message : t('dialog.error.default'))
@@ -129,9 +132,7 @@ export function RequestUserInputFooter(props: {
             }
         }
 
-        setLoading(true)
         await run(() => props.api.approvePermission(props.sessionId, permission.id, formattedAnswers), 'success')
-        setLoading(false)
     }
 
     const next = () => {
@@ -147,9 +148,7 @@ export function RequestUserInputFooter(props: {
 
     const dismiss = async () => {
         if (!isAsync || loading) return
-        setLoading(true)
         await run(() => props.api.denyPermission(props.sessionId, permission.id), 'success')
-        setLoading(false)
     }
 
     const prev = () => {

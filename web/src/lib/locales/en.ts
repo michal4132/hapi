@@ -862,6 +862,7 @@ export default {
   'tool.semanticTitle.query': 'Query',
   'tool.questionsAnswers': 'Questions & Answers',
   'tool.submit': 'Submit',
+  'tool.questionNoLongerActive': 'This question is no longer active.',
   'tool.submitting': 'Submitting…',
   'tool.questionSkipped': 'Question skipped',
   'tool.skip': 'Skip',

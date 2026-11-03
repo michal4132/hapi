@@ -1,3 +1,4 @@
+import { useQuestionSubmission } from '@/hooks/useQuestionSubmission'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '@/api/client'
 import type { ChatToolCall } from '@/chat/types'
@@ -82,7 +83,8 @@ export function AskUserQuestionFooter(props: {
     const [otherTextByQuestion, setOtherTextByQuestion] = useState<string[]>([])
     const [fallbackText, setFallbackText] = useState('')
 
-    const [loading, setLoading] = useState(false)
+    const submission = useQuestionSubmission(props.api, props.sessionId, permission?.id)
+    const loading = submission.status === 'submitting'
     const [error, setError] = useState<string | null>(null)
 
     // Mirrors the answer-in-progress fields above so the cleanup below can
@@ -122,7 +124,6 @@ export function AskUserQuestionFooter(props: {
         setOtherSelectedByQuestion(restored.otherSelectedByQuestion)
         setOtherTextByQuestion(restored.otherTextByQuestion)
         setFallbackText(restored.fallbackText)
-        setLoading(false)
         setError(null)
 
         return () => {
@@ -133,17 +134,19 @@ export function AskUserQuestionFooter(props: {
     }, [draftKey])
 
     if (!permission || permission.status !== 'pending') return null
+    if (submission.status === 'submitted') return null
+    if (submission.status === 'gone') return <div role="status" className="mt-3 text-xs text-[var(--app-hint)]">{t('tool.questionNoLongerActive')}</div>
     if (!isAskUserQuestionToolName(props.tool.name)) return null
 
     const run = async (action: () => Promise<void>, hapticType: 'success' | 'error') => {
         if (props.disabled) return
         setError(null)
         try {
-            await action()
+            const result = await submission.submit(action, props.onDone)
+            if (!result) return
             submittedRef.current = true
             clearAskUserQuestionDraft(draftKey)
-            haptic.notification(hapticType)
-            props.onDone()
+            if (result === 'submitted') haptic.notification(hapticType)
         } catch (e) {
             haptic.notification('error')
             setError(e instanceof Error ? e.message : t('dialog.error.default'))
@@ -207,18 +210,14 @@ export function AskUserQuestionFooter(props: {
             }
         }
 
-        setLoading(true)
         await run(() => props.api.approvePermission(props.sessionId, permission.id, { answers }), 'success')
-        setLoading(false)
     }
 
     // Dismisses the question without answering it (agy's "esc Skip"): the
     // backend maps the denial to a decline / cancel for the agent.
     const skip = async () => {
         if (loading || props.disabled) return
-        setLoading(true)
         await run(() => props.api.denyPermission(props.sessionId, permission.id), 'success')
-        setLoading(false)
     }
 
     const next = () => {
