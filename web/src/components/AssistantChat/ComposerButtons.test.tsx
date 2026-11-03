@@ -139,7 +139,7 @@ describe('UnifiedButton — routesToScratchlist visual state', () => {
         )
         const btn = getButton('Send')
         expect(btn.className).not.toContain('bg-amber-500')
-        expect(btn.className).toContain('bg-black')
+        expect(btn.className).toContain('bg-[var(--app-subtle-bg)]')
     })
 
     it('defaults routesToScratchlist to false when omitted', () => {
@@ -213,6 +213,31 @@ describe('UnifiedButton — default send intent', () => {
 })
 
 describe('UnifiedButton — fill-height primary (voice ↔ send)', () => {
+    it('keeps a stable send surface while enabling and disabling submission', () => {
+        const onSend = vi.fn()
+        const button = (canSend: boolean) => (
+            <I18nProvider>
+                <UnifiedButton canSend={canSend} voiceStatus="disconnected" voiceEnabled={false}
+                    controlsDisabled={false} onSend={onSend} onVoiceToggle={() => {}} />
+            </I18nProvider>
+        )
+        const { rerender } = render(button(false))
+        const element = screen.getByTestId('composer-unified-button')
+        const emptyClasses = element.className
+        expect(element).toBeDisabled()
+        fireEvent.click(element)
+        expect(onSend).not.toHaveBeenCalled()
+        rerender(button(true))
+        expect(screen.getByTestId('composer-unified-button')).toBe(element)
+        expect(element.className).toBe(emptyClasses)
+        expect(element).not.toBeDisabled()
+        fireEvent.click(element)
+        expect(onSend).toHaveBeenCalledWith('default')
+        rerender(button(false))
+        expect(element).toBeDisabled()
+        expect(element.className).toBe(emptyClasses)
+    })
+
     afterEach(cleanup)
 
     it('fills height when empty with voice/dictate afforded', () => {

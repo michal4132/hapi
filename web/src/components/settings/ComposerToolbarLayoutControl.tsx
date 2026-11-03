@@ -1,3 +1,5 @@
+import { isRichComposerMentionsEnabled, resolveComposerPlaceholderKey } from '@/lib/composerSegments'
+import { ComposerSurface, ComposerInputFrame, ComposerToolbarRow } from '@/components/AssistantChat/ComposerSurface'
 import { useState, type DragEvent } from 'react'
 import { ComposerSendButtonPreview, ComposerToolbarItemPreview } from '@/components/AssistantChat/ComposerButtons'
 import {
@@ -115,7 +117,7 @@ export function ComposerToolbarLayoutControl() {
 
     const renderGroup = (group: ComposerToolbarGroup, items: ComposerToolbarItemId[], alignment: string, grow: boolean) => (
         <div
-            className={`flex min-h-10 min-w-12 items-center gap-1 rounded-lg ${grow ? 'flex-1' : 'shrink-0'} ${alignment}`}
+            className={`flex min-h-8 min-w-12 items-center gap-1 rounded-lg ${grow ? 'flex-1' : 'shrink-0'} ${alignment}`}
             onDragEnter={(event) => {
                 if (event.target === event.currentTarget) {
                     moveDraggedItem(group, items.length)
@@ -138,9 +140,9 @@ export function ComposerToolbarLayoutControl() {
 
     return (
         <div className="border-t border-[var(--app-divider)] py-3">
-            <div className="mb-3 px-3">
+            <div className="mb-3 px-4">
                 <h3 className="text-sm font-medium text-[var(--app-fg)]">{t('settings.chat.composerToolbar.title')}</h3>
-                <p className="mt-0.5 text-xs text-[var(--app-hint)]">{t('settings.chat.composerToolbar.description')}</p>
+                <p className="mt-1 text-xs leading-relaxed text-[var(--app-hint)]">{t('settings.chat.composerToolbar.description')}</p>
             </div>
             <SettingsChoiceGroup
                 label={t('settings.chat.composerToolbar.layout')}
@@ -155,30 +157,33 @@ export function ComposerToolbarLayoutControl() {
                 onChange={setMode}
             />
 
-            <div className="mt-3 flex items-center justify-between gap-3 px-3">
+            <div className="mt-3 flex items-center justify-between gap-3 px-4">
                 <div>
                     <h4 className="text-sm font-medium text-[var(--app-fg)]">{t('settings.chat.composerToolbar.order')}</h4>
-                    <p className="mt-0.5 text-xs text-[var(--app-hint)]">{t('settings.chat.composerToolbar.previewHint')}</p>
+                    <p className="mt-1 text-xs leading-relaxed text-[var(--app-hint)]">{t('settings.chat.composerToolbar.previewHint')}</p>
                 </div>
                 <button type="button" onClick={resetLayout} className="shrink-0 text-sm text-[var(--app-link)] hover:underline">{t('settings.chat.composerToolbar.reset')}</button>
             </div>
 
-            <div className="mx-3 mt-2 rounded-[24px] bg-[var(--app-composer-bg,var(--app-subtle-bg))] px-3 pb-2 pt-3 shadow-sm ring-1 ring-[var(--app-border)]">
-                <div className="mb-2 px-1 text-sm text-[var(--app-hint)]">{t('misc.typeAMessage')}</div>
-                <div className="flex items-center gap-1">
-                    <div className="min-w-0 flex-1 overflow-x-auto">
-                        {layout.mode === 'split' ? (
-                            <div className="flex min-w-full items-center gap-1">
-                                {renderGroup('left', layout.left, 'justify-start', false)}
-                                <span className="min-w-2 flex-1" aria-hidden="true" />
-                                {renderGroup('right', layout.right, 'justify-end', false)}
-                            </div>
-                        ) : renderGroup('left', singleItems, singleAlignment, true)}
-                    </div>
-                    <span className="ml-1" title={t('composer.send')}><ComposerSendButtonPreview /></span>
-                </div>
+            <div className="mx-4 mt-2">
+                <ComposerSurface primaryAction={<ComposerSendButtonPreview />}>
+                    <ComposerInputFrame>
+                        <span className="text-base leading-snug text-[var(--app-hint)]">{t(resolveComposerPlaceholderKey({ richMentionsEnabled: isRichComposerMentionsEnabled(), showContinueHint: false }))}</span>
+                    </ComposerInputFrame>
+                    <ComposerToolbarRow>
+                        <div className="min-w-0 flex-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                            {layout.mode === 'split' ? (
+                                <div className="flex min-w-full items-center gap-1">
+                                    {renderGroup('left', layout.left, 'justify-start', false)}
+                                    <span className="min-w-2 flex-1" aria-hidden="true" />
+                                    {renderGroup('right', layout.right, 'justify-end', false)}
+                                </div>
+                            ) : renderGroup('left', singleItems, singleAlignment, true)}
+                        </div>
+                    </ComposerToolbarRow>
+                </ComposerSurface>
             </div>
-            <div className="mx-3 mt-3">
+            <div className="mx-4 mt-3">
                 <h4 className="text-sm font-medium text-[var(--app-fg)]">{t('settings.chat.composerToolbar.hidden')}</h4>
                 <div className="mt-2 rounded-xl border border-dashed border-[var(--app-border)] bg-[var(--app-subtle-bg)] px-2 py-1.5">
                     {layout.hidden.length > 0
@@ -195,7 +200,7 @@ export function ComposerToolbarLayoutControl() {
                 </div>
             </div>
             {selectedItem && selectedIndex >= 0 ? (
-                <div className="mx-3 mt-2 flex items-center justify-between gap-2 rounded-lg bg-[var(--app-subtle-bg)] px-3 py-2 text-sm">
+                <div className="mx-4 mt-2 flex items-center justify-between gap-2 rounded-lg bg-[var(--app-subtle-bg)] px-4 py-2 text-sm">
                     <span className="min-w-0 truncate text-[var(--app-hint)]">{t(ITEM_LABEL_KEYS[selectedItem])}</span>
                     <span className="flex shrink-0 items-center gap-1">
                         <button

@@ -1,3 +1,4 @@
+import { SESSION_FIELD_CLASS_NAME, SESSION_LABEL_CLASS_NAME } from './formStyles'
 import { getCopilotAgentModeOptions, type CopilotAgentMode } from '@hapi/protocol'
 import { useTranslation } from '@/lib/use-translation'
 import type { AgentType } from './types'
@@ -15,8 +16,8 @@ export function CopilotAgentModeSelector(props: {
     }
 
     return (
-        <div className="flex flex-col gap-1.5 px-3 py-3">
-            <label className="text-xs font-medium text-[var(--app-hint)]">
+        <div className={SESSION_FIELD_CLASS_NAME}>
+            <label className={SESSION_LABEL_CLASS_NAME}>
                 {t('newSession.copilotAgentMode')}
             </label>
             <select

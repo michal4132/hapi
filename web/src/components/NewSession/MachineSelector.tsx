@@ -1,3 +1,4 @@
+import { SESSION_FIELD_CLASS_NAME, SESSION_LABEL_CLASS_NAME, SESSION_CONTROL_CLASS_NAME } from './formStyles'
 import type { Machine } from '@/types/api'
 import { isMachineCapabilitySkewed } from '@hapi/protocol/runnerCapabilities'
 import { useTranslation } from '@/lib/use-translation'
@@ -31,15 +32,15 @@ export function MachineSelector(props: {
     const { t } = useTranslation()
 
     return (
-        <div className="flex flex-col gap-1.5 px-3 py-3">
-            <label className="text-xs font-medium text-[var(--app-hint)]">
+        <div className={SESSION_FIELD_CLASS_NAME}>
+            <label className={SESSION_LABEL_CLASS_NAME}>
                 {t('newSession.machine')}
             </label>
             <SelectControl
                 value={props.machineId ?? ''}
                 onChange={(e) => props.onChange(e.target.value)}
                 disabled={props.isDisabled}
-                className="rounded-md border border-[var(--app-border)] bg-[var(--app-bg)] py-2 pl-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--app-link)] disabled:opacity-50"
+                className={SESSION_CONTROL_CLASS_NAME}
             >
                 {props.isLoading && (
                     <option value="">{t('loading.machines')}</option>

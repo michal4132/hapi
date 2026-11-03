@@ -1561,7 +1561,7 @@ export default {
   'misc.releaseToLoadOlder': '松开加载',
   'misc.typeMessage': "输入 'continue' 继续...",
   'misc.typeAMessage': '输入消息...',
-  'misc.typeAMessageWithMentions': '输入想让智能体做的事，或用 @ 提及另一个会话以提供上下文或移交',
+  'misc.typeAMessageWithMentions': '输入消息或 @提及…',
   'misc.offline': 'offline',
   'misc.permissionRequired': '需要审批',
   'misc.inputRequired': '等待回答',

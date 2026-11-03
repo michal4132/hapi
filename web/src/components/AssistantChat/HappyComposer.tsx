@@ -1,3 +1,4 @@
+import { ComposerSurface, ComposerInputFrame } from './ComposerSurface'
 import {
     getCodexCollaborationModeOptions,
     getCopilotAgentModeOptions,
@@ -2496,184 +2497,11 @@ export function HappyComposer(props: {
                         </div>
                     ) : null}
 
-                    <div
-                        className={`flex overflow-hidden rounded-[20px] bg-[var(--app-secondary-bg)] ${
-                            isExpanded ? 'min-h-0 flex-1' : ''
-                        } ${
-                            sendError ? 'ring-1 ring-red-500' : ''
-                        }`}
-                        data-testid="composer-card"
-                    >
-                        <div className={`flex min-w-0 flex-1 flex-col ${
-                            isExpanded ? 'min-h-0' : ''
-                        }`}>
-                            {attachments.length > 0 ? (
-                                <div className={`flex flex-wrap gap-2 px-4 pt-3 ${
-                                    isExpanded ? 'max-h-[35%] shrink-0 overflow-y-auto' : ''
-                                }`}>
-                                    <SortableComposerAttachments
-                                        attachments={attachments}
-                                        orderedAttachmentIds={orderedAttachmentIds}
-                                        disabled={controlsDisabled}
-                                        onReorder={handleAttachmentReorder}
-                                        attachmentOrderRef={attachmentOrderRef}
-                                        retryingAttachmentIdsRef={retryingAttachmentIdsRef}
-                                        onRetry={handleAttachmentRetry}
-                                    />
-                                </div>
-                            ) : null}
-
-                            <div data-composer-shortcut-input className={`flex px-4 py-3 ${
-                                isExpanded ? 'min-h-0 flex-1 items-stretch' : 'items-center'
-                            }`}>
-                                {richMentionsEnabled ? (
-                                    <div
-                                        ref={richComposerFueAnchorRef}
-                                        className="relative flex min-w-0 flex-1"
-                                        data-testid="rich-composer-fue-anchor"
-                                    >
-                                        <RichComposerInput
-                                            ref={richInputRef}
-                                            value={composerText}
-                                            autoFocus={!controlsDisabled && !isTouch}
-                                            placeholder={t(resolveComposerPlaceholderKey({
-                                                richMentionsEnabled: true,
-                                                showContinueHint,
-                                            }))}
-                                            disabled={controlsDisabled}
-                                            onValueChange={handleRichValueChange}
-                                            onMirrorChange={handleRichMirrorChange}
-                                            onKeyDown={handleKeyDown}
-                                            onPaste={handlePaste}
-                                            onFocus={() => engageRichComposerFue()}
-                                            resolveSessionMentionTooltip={resolveSessionMentionTooltip}
-                                            onEdit={handleRichEdit}
-                                            className={editorClassName}
-                                        />
-                                        {richComposerFueStatus !== 'acknowledged' ? (
-                                            <FueDot
-                                                pulsing={richComposerFueStatus === 'unseen'}
-                                                ariaLabel={t('fue.newFeatureDot')}
-                                            />
-                                        ) : null}
-                                    </div>
-                                ) : isExpanded ? (
-                                    <ComposerPrimitive.Input
-                                        asChild
-                                        ref={textareaRef}
-                                        autoFocus={!controlsDisabled && !isTouch}
-                                        submitOnEnter={false}
-                                        cancelOnEscape={false}
-                                        onChange={handleChange}
-                                        onSelect={handleSelect}
-                                        onKeyDown={handleKeyDown}
-                                        onPaste={handlePaste}
-                                    >
-                                        <textarea
-                                            placeholder={t(resolveComposerPlaceholderKey({
-                                                richMentionsEnabled: false,
-                                                showContinueHint,
-                                            }))}
-                                            disabled={controlsDisabled}
-                                            className="h-full min-h-0 flex-1 resize-none overflow-y-auto bg-transparent text-base leading-snug text-[var(--app-fg)] placeholder-[var(--app-hint)] focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
-                                        />
-                                    </ComposerPrimitive.Input>
-                                ) : (
-                                    <ComposerPrimitive.Input
-                                        ref={textareaRef}
-                                        autoFocus={!controlsDisabled && !isTouch}
-                                        placeholder={t(resolveComposerPlaceholderKey({
-                                            richMentionsEnabled: false,
-                                            showContinueHint,
-                                        }))}
-                                        disabled={controlsDisabled}
-                                        maxRows={5}
-                                        submitOnEnter={false}
-                                        cancelOnEscape={false}
-                                        onChange={handleChange}
-                                        onSelect={handleSelect}
-                                        onKeyDown={handleKeyDown}
-                                        onPaste={handlePaste}
-                                        className="flex-1 resize-none bg-transparent text-base leading-snug text-[var(--app-fg)] placeholder-[var(--app-hint)] focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
-                                    />
-                                )}
-                            </div>
-                            {richMentionsEnabled && richComposerFueStatus === 'engaging' ? (
-                                <FueCallout
-                                    title={t('richComposer.fueTitle')}
-                                    body={t('richComposer.fueBody')}
-                                    onDismiss={dismissRichComposerFue}
-                                    dismissLabel={t('fue.gotIt')}
-                                    closeAriaLabel={t('fue.closeAriaLabel')}
-                                    anchorRef={richComposerFueAnchorRef}
-                                    width={288}
-                                />
-                            ) : null}
-
-                            <ComposerButtons
-                                canSend={canSend}
-                                controlsDisabled={controlsDisabled}
-                                showSettingsButton={showSettingsButton}
-                                settingsButtonRef={settingsButtonRef}
-                                settingsDisabled={modelEffortControlsDisabled}
-                                modelValueButtonRef={modelValueButtonRef}
-                                effortValueButtonRef={effortValueButtonRef}
-                                onSettingsToggle={handleGearToggle}
-                                expanded={isExpanded}
-                                onExpandedToggle={handleExpandedToggle}
-                                showTerminalButton={showTerminalButton}
-                                terminalDisabled={terminalDisabled}
-                                terminalLabel={terminalLabel}
-                                onTerminal={onTerminal ?? (() => {})}
-                                showAbortButton={showAbortButton}
-                                abortDisabled={abortDisabled}
-                                isAborting={isAborting}
-                                onAbort={handleAbort}
-                                showSwitchButton={showSwitchButton}
-                                switchDisabled={switchDisabled}
-                                isSwitching={isSwitching}
-                                onSwitch={handleSwitch}
-                                voiceEnabled={voiceEnabled}
-                                dictationEnabled={dictationActive}
-                                dictationCanDirectSend={dictationCanDirectSend}
-                                voiceStatus={effectiveVoiceStatus}
-                                voiceLabel={voiceLabel}
-                                voiceMicMuted={dictationActive ? false : voiceMicMuted}
-                                onVoiceToggle={effectiveVoiceToggle ?? (() => {})}
-                                onVoiceMicToggle={dictationActive ? undefined : onVoiceMicToggle}
-                                onSend={handleSend}
-                                pendingSchedule={pendingSchedule}
-                                onSchedule={handleUserSchedule}
-                                onClearSchedule={onUserClearSchedule}
-                                hasAttachments={blocksScheduling}
-                                attachmentsEnabled={props.attachmentsEnabled}
-                                modelValueLabel={modelValueLabel}
-                                modelValueDisabled={modelEffortControlsDisabled}
-                                modelValueOpen={showSettings && settingsSection !== 'effort'}
-                                onModelValueToggle={handleModelValueToggle}
-                                fastModeEnabled={displayedServiceTier === 'fast'}
-                                onFastModeToggle={onServiceTierChange
-                                    ? () => handleServiceTierChange(displayedServiceTier === 'fast' ? 'standard' : 'fast')
-                                    : undefined}
-                                effortValueLabel={effortValueLabel}
-                                effortValueDisabled={modelEffortControlsDisabled}
-                                effortValueOpen={showSettings && settingsSection !== 'model'}
-                                onEffortValueToggle={handleEffortValueToggle}
-                                scratchlistMode={props.scratchlistMode}
-                                scratchlistCount={props.scratchlistCount}
-                                scratchlistShortcut={shortcuts.scratchlist}
-                                onScratchlistToggle={props.onScratchlistToggle}
-                                omitPrimaryButton
-                            />
-                        </div>
-                        {/* Collapsed card: fill-height primary (empty → voice; draft → Send). Expanded: compact. */}
-                        <div
-                            className={
-                                primaryFillHeight
-                                    ? 'flex shrink-0 self-stretch items-stretch'
-                                    : 'flex shrink-0 items-end self-stretch py-3 pr-3'
-                            }
-                        >
+                    <ComposerSurface
+                        expanded={isExpanded}
+                        fillPrimary={primaryFillHeight}
+                        invalid={Boolean(sendError)}
+                        primaryAction={
                             <UnifiedButton
                                 canSend={canSend}
                                 voiceStatus={effectiveVoiceStatus}
@@ -2687,8 +2515,165 @@ export function HappyComposer(props: {
                                 fillHeight={primaryFillHeight}
                                 routesToScratchlist={routesToScratchlist}
                             />
-                        </div>
-                    </div>
+                        }
+                    >
+                        {attachments.length > 0 ? (
+                            <div className={`flex flex-wrap gap-2 px-4 pt-3 ${
+                                isExpanded ? 'max-h-[35%] shrink-0 overflow-y-auto' : ''
+                            }`}>
+                                <SortableComposerAttachments
+                                    attachments={attachments}
+                                    orderedAttachmentIds={orderedAttachmentIds}
+                                    disabled={controlsDisabled}
+                                    onReorder={handleAttachmentReorder}
+                                    attachmentOrderRef={attachmentOrderRef}
+                                    retryingAttachmentIdsRef={retryingAttachmentIdsRef}
+                                    onRetry={handleAttachmentRetry}
+                                />
+                            </div>
+                        ) : null}
+
+                        <ComposerInputFrame expanded={isExpanded} shortcutInput>
+                            {richMentionsEnabled ? (
+                                <div
+                                    ref={richComposerFueAnchorRef}
+                                    className="relative flex min-w-0 flex-1"
+                                    data-testid="rich-composer-fue-anchor"
+                                >
+                                    <RichComposerInput
+                                        ref={richInputRef}
+                                        value={composerText}
+                                        autoFocus={!controlsDisabled && !isTouch}
+                                        placeholder={t(resolveComposerPlaceholderKey({
+                                            richMentionsEnabled: true,
+                                            showContinueHint,
+                                        }))}
+                                        disabled={controlsDisabled}
+                                        onValueChange={handleRichValueChange}
+                                        onMirrorChange={handleRichMirrorChange}
+                                        onKeyDown={handleKeyDown}
+                                        onPaste={handlePaste}
+                                        onFocus={() => engageRichComposerFue()}
+                                        resolveSessionMentionTooltip={resolveSessionMentionTooltip}
+                                        onEdit={handleRichEdit}
+                                        className={editorClassName}
+                                    />
+                                    {richComposerFueStatus !== 'acknowledged' ? (
+                                        <FueDot
+                                            pulsing={richComposerFueStatus === 'unseen'}
+                                            ariaLabel={t('fue.newFeatureDot')}
+                                        />
+                                    ) : null}
+                                </div>
+                            ) : isExpanded ? (
+                                <ComposerPrimitive.Input
+                                    asChild
+                                    ref={textareaRef}
+                                    autoFocus={!controlsDisabled && !isTouch}
+                                    submitOnEnter={false}
+                                    cancelOnEscape={false}
+                                    onChange={handleChange}
+                                    onSelect={handleSelect}
+                                    onKeyDown={handleKeyDown}
+                                    onPaste={handlePaste}
+                                >
+                                    <textarea
+                                        placeholder={t(resolveComposerPlaceholderKey({
+                                            richMentionsEnabled: false,
+                                            showContinueHint,
+                                        }))}
+                                        disabled={controlsDisabled}
+                                        className="h-full min-h-0 flex-1 resize-none overflow-y-auto bg-transparent text-base leading-snug text-[var(--app-fg)] placeholder-[var(--app-hint)] focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+                                    />
+                                </ComposerPrimitive.Input>
+                            ) : (
+                                <ComposerPrimitive.Input
+                                    ref={textareaRef}
+                                    autoFocus={!controlsDisabled && !isTouch}
+                                    placeholder={t(resolveComposerPlaceholderKey({
+                                        richMentionsEnabled: false,
+                                        showContinueHint,
+                                    }))}
+                                    disabled={controlsDisabled}
+                                    maxRows={5}
+                                    submitOnEnter={false}
+                                    cancelOnEscape={false}
+                                    onChange={handleChange}
+                                    onSelect={handleSelect}
+                                    onKeyDown={handleKeyDown}
+                                    onPaste={handlePaste}
+                                    className="flex-1 resize-none bg-transparent text-base leading-snug text-[var(--app-fg)] placeholder-[var(--app-hint)] focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+                                />
+                            )}
+                        </ComposerInputFrame>
+                        {richMentionsEnabled && richComposerFueStatus === 'engaging' ? (
+                            <FueCallout
+                                title={t('richComposer.fueTitle')}
+                                body={t('richComposer.fueBody')}
+                                onDismiss={dismissRichComposerFue}
+                                dismissLabel={t('fue.gotIt')}
+                                closeAriaLabel={t('fue.closeAriaLabel')}
+                                anchorRef={richComposerFueAnchorRef}
+                                width={288}
+                            />
+                        ) : null}
+
+                        <ComposerButtons
+                            canSend={canSend}
+                            controlsDisabled={controlsDisabled}
+                            showSettingsButton={showSettingsButton}
+                            settingsButtonRef={settingsButtonRef}
+                            settingsDisabled={modelEffortControlsDisabled}
+                            modelValueButtonRef={modelValueButtonRef}
+                            effortValueButtonRef={effortValueButtonRef}
+                            onSettingsToggle={handleGearToggle}
+                            expanded={isExpanded}
+                            onExpandedToggle={handleExpandedToggle}
+                            showTerminalButton={showTerminalButton}
+                            terminalDisabled={terminalDisabled}
+                            terminalLabel={terminalLabel}
+                            onTerminal={onTerminal ?? (() => {})}
+                            showAbortButton={showAbortButton}
+                            abortDisabled={abortDisabled}
+                            isAborting={isAborting}
+                            onAbort={handleAbort}
+                            showSwitchButton={showSwitchButton}
+                            switchDisabled={switchDisabled}
+                            isSwitching={isSwitching}
+                            onSwitch={handleSwitch}
+                            voiceEnabled={voiceEnabled}
+                            dictationEnabled={dictationActive}
+                            dictationCanDirectSend={dictationCanDirectSend}
+                            voiceStatus={effectiveVoiceStatus}
+                            voiceLabel={voiceLabel}
+                            voiceMicMuted={dictationActive ? false : voiceMicMuted}
+                            onVoiceToggle={effectiveVoiceToggle ?? (() => {})}
+                            onVoiceMicToggle={dictationActive ? undefined : onVoiceMicToggle}
+                            onSend={handleSend}
+                            pendingSchedule={pendingSchedule}
+                            onSchedule={handleUserSchedule}
+                            onClearSchedule={onUserClearSchedule}
+                            hasAttachments={blocksScheduling}
+                            attachmentsEnabled={props.attachmentsEnabled}
+                            modelValueLabel={modelValueLabel}
+                            modelValueDisabled={modelEffortControlsDisabled}
+                            modelValueOpen={showSettings && settingsSection !== 'effort'}
+                            onModelValueToggle={handleModelValueToggle}
+                            fastModeEnabled={displayedServiceTier === 'fast'}
+                            onFastModeToggle={onServiceTierChange
+                                ? () => handleServiceTierChange(displayedServiceTier === 'fast' ? 'standard' : 'fast')
+                                : undefined}
+                            effortValueLabel={effortValueLabel}
+                            effortValueDisabled={modelEffortControlsDisabled}
+                            effortValueOpen={showSettings && settingsSection !== 'model'}
+                            onEffortValueToggle={handleEffortValueToggle}
+                            scratchlistMode={props.scratchlistMode}
+                            scratchlistCount={props.scratchlistCount}
+                            scratchlistShortcut={shortcuts.scratchlist}
+                            onScratchlistToggle={props.onScratchlistToggle}
+                            omitPrimaryButton
+                        />
+                    </ComposerSurface>
                 </ComposerPrimitive.Root>
             </div>
         </div>

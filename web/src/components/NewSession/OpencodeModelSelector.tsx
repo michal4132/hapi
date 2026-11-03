@@ -1,3 +1,4 @@
+import { SESSION_LABEL_CLASS_NAME } from './formStyles'
 import { useTranslation } from '@/lib/use-translation'
 import type { OpencodeModelSummary } from '@/types/api'
 import { SelectControl } from '@/components/ui/select-control'
@@ -22,8 +23,8 @@ export function OpencodeModelSelector(props: OpencodeModelSelectorProps) {
     }
 
     return (
-        <div className="flex flex-col gap-2 px-3 py-3">
-            <label className="text-xs font-medium text-[var(--app-hint)]">
+        <div className="flex flex-col gap-2 px-4 py-3">
+            <label className={SESSION_LABEL_CLASS_NAME}>
                 {t('newSession.model')}{' '}
                 <span className="font-normal">({t('newSession.model.optional')})</span>
             </label>
@@ -67,7 +68,7 @@ export function OpencodeModelSelector(props: OpencodeModelSelectorProps) {
                     data-testid="opencode-model-list"
                     value={props.selectedModel ?? ''}
                     onChange={(event) => props.onModelChange(event.target.value || null)}
-                    className="w-full px-3 py-2 text-sm rounded-lg border border-[var(--app-divider)] bg-[var(--app-bg)] text-[var(--app-text)] focus:outline-none focus:ring-2 focus:ring-[var(--app-link)]"
+                    className="min-h-10 w-full px-3 py-2 text-sm rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] text-[var(--app-fg)] focus:outline-none focus:ring-2 focus:ring-[var(--app-link)]"
                 >
                     <option value="">{t('newSession.model.default')}</option>
                     {props.availableModels.map((model) => (

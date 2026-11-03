@@ -1379,7 +1379,7 @@ export default {
   'misc.releaseToLoadOlder': 'Отпустите, чтобы загрузить более ранние сообщения',
   'misc.typeMessage': "Введите 'continue', чтобы продолжить...",
   'misc.typeAMessage': 'Введите сообщение...',
-  'misc.typeAMessageWithMentions': 'Введите, что должен сделать агент, или @упомяните другую сессию для контекста или передачи',
+  'misc.typeAMessageWithMentions': 'Сообщение или @упоминание…',
   'misc.offline': 'офлайн',
   'misc.permissionRequired': 'Требуется подтверждение',
   'misc.inputRequired': 'Ожидает ответа',

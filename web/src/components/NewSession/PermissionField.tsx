@@ -1,3 +1,4 @@
+import { SESSION_FIELD_CLASS_NAME, SESSION_LABEL_CLASS_NAME, SESSION_CONTROL_CLASS_NAME } from './formStyles'
 import {
     getAgentConfigDescriptor,
     getPermissionModeLabel,
@@ -44,8 +45,8 @@ export function PermissionField(props: PermissionFieldProps) {
 
     if (field.kind === 'status') {
         return (
-            <div className="flex flex-col gap-1.5 px-3 py-3" data-testid="permission-managed">
-                <label className="text-xs font-medium text-[var(--app-hint)]">
+            <div className={SESSION_FIELD_CLASS_NAME} data-testid="permission-managed">
+                <label className={SESSION_LABEL_CLASS_NAME}>
                     {t('misc.permissionMode')}
                 </label>
                 <div className="flex flex-col gap-0.5">
@@ -63,15 +64,15 @@ export function PermissionField(props: PermissionFieldProps) {
     if (field.kind === 'select' && usesNativePermissionSelect(props.agent)) {
         const options = getPermissionModesForFlavor(props.agent)
         return (
-            <div className="flex flex-col gap-1.5 px-3 py-3">
-                <label className="text-xs font-medium text-[var(--app-hint)]">
+            <div className={SESSION_FIELD_CLASS_NAME}>
+                <label className={SESSION_LABEL_CLASS_NAME}>
                     {t('misc.permissionMode')}
                 </label>
                 <SelectControl
                     value={props.nativeValue}
                     onChange={(event) => props.onNativeChange(event.target.value as PermissionMode)}
                     disabled={props.isDisabled}
-                    className="py-2 pl-3 text-sm rounded-lg border border-[var(--app-divider)] bg-[var(--app-bg)] text-[var(--app-text)] focus:outline-none focus:ring-2 focus:ring-[var(--app-link)] disabled:opacity-50"
+                    className={SESSION_CONTROL_CLASS_NAME}
                 >
                     {options.map((mode) => {
                         const unavailable = mode === 'auto'

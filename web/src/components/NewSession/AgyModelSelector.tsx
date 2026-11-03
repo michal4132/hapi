@@ -1,3 +1,4 @@
+import { SESSION_LABEL_CLASS_NAME } from './formStyles'
 import { getAgyModelLabel } from '@hapi/protocol'
 import { useTranslation } from '@/lib/use-translation'
 import type { AgyModelSummary } from '@/types/api'
@@ -66,8 +67,8 @@ export function AgyModelSelector(props: AgyModelSelectorProps) {
     }
 
     return (
-        <div className="flex flex-col gap-2 px-3 py-3">
-            <label className="text-xs font-medium text-[var(--app-hint)]">
+        <div className="flex flex-col gap-2 px-4 py-3">
+            <label className={SESSION_LABEL_CLASS_NAME}>
                 {t('newSession.model')}{' '}
                 <span className="font-normal">({t('newSession.model.optional')})</span>
             </label>
@@ -108,7 +109,7 @@ export function AgyModelSelector(props: AgyModelSelectorProps) {
                         data-testid="agy-model-list"
                         value={props.selectedModel ?? ''}
                         onChange={(e) => props.onModelChange(e.target.value || null)}
-                        className="w-full px-3 py-2 text-sm rounded-lg border border-[var(--app-divider)] bg-[var(--app-bg)] text-[var(--app-text)] focus:outline-none focus:ring-2 focus:ring-[var(--app-link)] disabled:opacity-50"
+                        className="min-h-10 w-full px-3 py-2 text-sm rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] text-[var(--app-fg)] focus:outline-none focus:ring-2 focus:ring-[var(--app-link)] disabled:opacity-50"
                     >
                         <option value="">{t('newSession.model.default')}</option>
                         {withSelectedModel(

@@ -1563,7 +1563,7 @@ export default {
   'misc.releaseToLoadOlder': 'Release to load earlier messages',
   'misc.typeMessage': "Type 'continue' to resume...",
   'misc.typeAMessage': 'Type a message...',
-  'misc.typeAMessageWithMentions': 'Type what you want the agent to do, or @mention another session for context or handoff',
+  'misc.typeAMessageWithMentions': 'Message or @mention…',
   'misc.offline': 'offline',
   'misc.permissionRequired': 'Approval required',
   'misc.inputRequired': 'Awaiting your answer',

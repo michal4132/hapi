@@ -1,3 +1,4 @@
+import { SESSION_LABEL_CLASS_NAME } from './formStyles'
 import type { LocalSessionListItem } from '@/lib/localSessionImport'
 
 export type LocalSessionImportActionLabels = {
@@ -19,11 +20,11 @@ export function LocalSessionImportActions(props: {
     onClear: () => void
 }) {
     return (
-        <div className="flex flex-col gap-2 px-3 py-3">
+        <div className="flex flex-col gap-2 px-4 py-3">
             <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0">
-                    <div className="text-xs font-medium text-[var(--app-hint)]">{props.labels.inlineTitle}</div>
-                    <div className="truncate text-[11px] text-[var(--app-hint)]">
+                    <div className={SESSION_LABEL_CLASS_NAME}>{props.labels.inlineTitle}</div>
+                    <div className="text-xs leading-relaxed text-[var(--app-hint)]">
                         {props.selectedSession ? props.selectedSession.title : props.labels.inlineDescription}
                     </div>
                 </div>
@@ -35,7 +36,7 @@ export function LocalSessionImportActions(props: {
                     ) : null}
                     <button
                         type="button"
-                        className="rounded-md border border-[var(--app-border)] bg-[var(--app-subtle-bg)] px-2 py-1.5 text-xs text-[var(--app-fg)] hover:bg-[var(--app-secondary-bg)] disabled:opacity-50"
+                        className="min-h-10 rounded-lg border border-[var(--app-border)] bg-[var(--app-subtle-bg)] px-3 py-2 text-sm text-[var(--app-fg)] hover:bg-[var(--app-secondary-bg)] disabled:opacity-50"
                         onClick={props.onChooseHistory}
                         disabled={props.isDisabled || props.isLoading}
                     >

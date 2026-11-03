@@ -2,11 +2,11 @@ import type { ReactNode } from 'react'
 
 export function SettingsFieldLabel(props: { children: ReactNode; hidden?: boolean; description?: string }) {
     if (props.hidden) return null
-    if (!props.description) return <div className="mb-2 text-sm font-medium text-[var(--app-fg)]">{props.children}</div>
+    if (!props.description) return <div className="mb-2 text-sm font-medium leading-5 text-[var(--app-fg)]">{props.children}</div>
     return (
         <div className="mb-2">
-            <div className="text-sm font-medium text-[var(--app-fg)]">{props.children}</div>
-            <div className="mt-0.5 text-xs leading-snug text-[var(--app-hint)]">{props.description}</div>
+            <div className="text-sm font-medium leading-5 text-[var(--app-fg)]">{props.children}</div>
+            <div className="mt-1 text-xs leading-relaxed text-[var(--app-hint)]">{props.description}</div>
         </div>
     )
 }
@@ -29,7 +29,7 @@ export function CheckIcon(props: { className?: string }) {
 
 export function SettingsPageContent(props: { description?: string; children: ReactNode }) {
     return (
-        <div className="mx-auto w-full max-w-[720px] space-y-5 pl-3 pr-[10px] py-4 lg:px-6 lg:py-6">
+        <div className="mx-auto w-full max-w-[720px] space-y-6 px-4 py-4 lg:px-6 lg:py-6">
             <div>
                 {props.description ? <p className="text-sm text-[var(--app-hint)]">{props.description}</p> : null}
             </div>
@@ -43,7 +43,7 @@ export function SettingsSection(props: { title?: string; description?: string; c
         <section>
             {props.title ? <h2 className="mb-2 text-base font-semibold text-[var(--app-fg)]">{props.title}</h2> : null}
             {props.description ? <p className="mb-2 text-sm text-[var(--app-hint)]">{props.description}</p> : null}
-            <div className="overflow-hidden rounded-xl border border-[var(--app-border)] bg-[var(--app-bg)] shadow-sm divide-y divide-[var(--app-divider)]">
+            <div className="overflow-hidden rounded-xl border border-[var(--app-border)] bg-[var(--app-bg)] divide-y divide-[var(--app-divider)]">
                 {props.children}
             </div>
         </section>
@@ -54,11 +54,11 @@ export function SettingsRow(props: { label: string; description?: string; traili
     return (
         <div
             aria-disabled={props.disabled || undefined}
-            className={`flex min-h-12 items-center justify-between gap-3 px-3 py-3 ${props.disabled ? 'cursor-not-allowed opacity-50' : ''}`}
+            className={`flex min-h-12 items-center justify-between gap-3 px-4 py-3 ${props.disabled ? 'cursor-not-allowed opacity-50' : ''}`}
         >
             <div className="min-w-0">
-                <div className="text-sm font-medium text-[var(--app-fg)]">{props.label}</div>
-                {props.description ? <div className="mt-0.5 text-xs leading-snug text-[var(--app-hint)]">{props.description}</div> : null}
+                <div className="text-sm font-medium leading-5 text-[var(--app-fg)]">{props.label}</div>
+                {props.description ? <div className="mt-1 text-xs leading-relaxed text-[var(--app-hint)]">{props.description}</div> : null}
                 {props.children}
             </div>
             {props.trailing ? <div className="shrink-0">{props.trailing}</div> : null}
@@ -98,7 +98,7 @@ export function SettingsChoiceGroup<T extends string | number>(props: {
                     ? 'grid-cols-3'
                     : 'grid-cols-2'
     return (
-        <div className={`${props.columns === 6 ? 'px-1 sm:px-3' : 'px-3'} py-3`}>
+        <div className={`${props.columns === 6 ? 'px-2 sm:px-4' : 'px-4'} py-3`}>
             <SettingsFieldLabel hidden={props.hideLabel} description={props.description}>{props.label}</SettingsFieldLabel>
             <div role="radiogroup" aria-label={props.label} className={`grid ${columns} ${props.columns === 6 ? 'gap-px sm:gap-1' : 'gap-2'}`}>
                 {props.options.map((option) => {
@@ -110,8 +110,8 @@ export function SettingsChoiceGroup<T extends string | number>(props: {
                             role="radio"
                             aria-checked={selected}
                             onClick={() => props.onChange(option.value)}
-                            className={`min-w-0 rounded-lg border ${props.columns === 6 ? 'px-0 text-xs tracking-tight sm:text-sm sm:tracking-normal' : 'px-2 text-sm'} py-2 text-center transition-colors ${selected
-                                ? 'border-[var(--app-link)] bg-[var(--app-subtle-bg)] text-[var(--app-link)]'
+                            className={`min-w-0 rounded-lg border ${props.columns === 6 ? 'px-0 text-xs tracking-tight sm:text-sm sm:tracking-normal' : 'px-2 text-sm'} min-h-10 py-2 text-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-link)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--app-bg)] ${selected
+                                ? 'border-[var(--app-border)] bg-[var(--app-secondary-bg)] text-[var(--app-fg)]'
                                 : 'border-[var(--app-border)] text-[var(--app-fg)] hover:bg-[var(--app-subtle-bg)]'}`}
                         >
                             <span className="block truncate font-medium">{option.label}</span>
@@ -127,9 +127,9 @@ export function SettingsChoiceGroup<T extends string | number>(props: {
 
 export function SettingsLinkRow(props: { label: string; value?: string; description?: string; onClick: () => void }) {
     return (
-        <button type="button" onClick={props.onClick} className="flex min-h-12 w-full items-center gap-3 px-3 py-3 text-left transition-colors hover:bg-[var(--app-subtle-bg)]">
+        <button type="button" onClick={props.onClick} className="flex min-h-12 w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-[var(--app-subtle-bg)]">
             <span className="min-w-0 flex-1">
-                <span className="block text-sm font-medium text-[var(--app-fg)]">{props.label}</span>
+                <span className="block text-sm font-medium leading-5 text-[var(--app-fg)]">{props.label}</span>
                 {props.description ? <span className="mt-0.5 block text-xs text-[var(--app-hint)]">{props.description}</span> : null}
             </span>
             {props.value ? <span className="max-w-[45%] truncate text-sm text-[var(--app-hint)]">{props.value}</span> : null}

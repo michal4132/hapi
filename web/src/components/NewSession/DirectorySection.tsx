@@ -1,3 +1,4 @@
+import { SESSION_FIELD_CLASS_NAME, SESSION_LABEL_CLASS_NAME } from './formStyles'
 import { useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import type { Suggestion } from '@/hooks/useActiveSuggestions'
 import { Autocomplete } from '@/components/ChatInput/Autocomplete'
@@ -59,8 +60,8 @@ export function DirectorySection(props: {
     const [pathSelection, setPathSelection] = useState(0)
 
     return (
-        <div className="flex flex-col gap-1.5 px-3 py-3">
-            <label className="text-xs font-medium text-[var(--app-hint)]">
+        <div className={SESSION_FIELD_CLASS_NAME}>
+            <label className={SESSION_LABEL_CLASS_NAME}>
                 {t('newSession.directory')}
             </label>
             <div className="flex items-start gap-2">
@@ -76,7 +77,7 @@ export function DirectorySection(props: {
                         onFocus={props.onDirectoryFocus}
                         onBlur={props.onDirectoryBlur}
                         disabled={props.isDisabled}
-                        className="w-full rounded-md border border-[var(--app-border)] bg-[var(--app-bg)] p-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--app-link)] disabled:opacity-50"
+                        className="min-h-10 w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--app-link)] disabled:opacity-50"
                     />
                     {props.suggestions.length > 0 && (
                         <div className="absolute top-full left-0 right-0 z-10 mt-1">
@@ -95,7 +96,7 @@ export function DirectorySection(props: {
                         type="button"
                         onClick={props.onChooseFolder}
                         disabled={props.isDisabled}
-                        className="self-stretch shrink-0 flex items-center gap-1 rounded-md border border-[var(--app-border)] bg-[var(--app-subtle-bg)] px-2 py-2 text-xs text-[var(--app-fg)] hover:bg-[var(--app-secondary-bg)] transition-colors disabled:opacity-50"
+                        className="self-stretch shrink-0 flex items-center gap-1.5 min-h-10 rounded-lg border border-[var(--app-border)] bg-[var(--app-subtle-bg)] px-3 py-2 text-sm text-[var(--app-fg)] hover:bg-[var(--app-secondary-bg)] transition-colors disabled:opacity-50"
                         title={t('newSession.browse')}
                     >
                         <FolderIcon className="h-3.5 w-3.5" />
@@ -110,7 +111,7 @@ export function DirectorySection(props: {
                         disabled={props.isDisabled || props.isImportingCodexHistory}
                         aria-label={t('codexSync.tooltip')}
                         aria-busy={props.isImportingCodexHistory}
-                        className="shrink-0 flex items-center gap-1 rounded-md border border-[var(--app-border)] bg-[var(--app-subtle-bg)] px-2 py-2 text-xs text-[var(--app-fg)] hover:bg-[var(--app-secondary-bg)] transition-colors disabled:opacity-50"
+                        className="shrink-0 flex items-center gap-1.5 min-h-10 rounded-lg border border-[var(--app-border)] bg-[var(--app-subtle-bg)] px-3 py-2 text-sm text-[var(--app-fg)] hover:bg-[var(--app-secondary-bg)] transition-colors disabled:opacity-50"
                         title={t('codexSync.tooltip')}
                     >
                         <CodexImportIcon className={`h-3.5 w-3.5 ${props.isImportingCodexHistory ? 'animate-spin' : ''}`} />

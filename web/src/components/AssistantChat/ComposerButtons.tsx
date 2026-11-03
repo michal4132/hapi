@@ -1,3 +1,4 @@
+import { ComposerToolbarRow } from './ComposerSurface'
 import { ComposerPrimitive, useAui } from '@assistant-ui/react'
 import type { ConversationStatus } from '@/realtime/types'
 import { useTranslation } from '@/lib/use-translation'
@@ -414,7 +415,16 @@ export function ComposerToolbarItemPreview(props: { item: ComposerToolbarItemId;
 }
 
 export function ComposerSendButtonPreview() {
-    return <span className="flex h-10 w-10 items-center justify-center rounded-full bg-black text-white dark:bg-white dark:text-black" aria-hidden="true"><SendIcon /></span>
+    return (
+        <UnifiedButton
+            canSend={false}
+            voiceStatus="disconnected"
+            voiceEnabled={false}
+            controlsDisabled={false}
+            onSend={() => {}}
+            onVoiceToggle={() => {}}
+        />
+    )
 }
 
 /**
@@ -640,16 +650,14 @@ export function UnifiedButton(props: {
     }
 
     let icon: React.ReactNode
-    let className: string
+    let className = 'bg-[var(--app-subtle-bg)]/50 text-[var(--app-fg)]'
     let ariaLabel: string
 
     if (isConnecting) {
         icon = <LoadingIcon />
-        className = 'bg-black text-white'
         ariaLabel = t('voice.connecting')
     } else if (isConnected) {
         icon = <StopIcon />
-        className = 'bg-black text-white'
         ariaLabel = t('composer.stop')
     } else if (routesToScratchlist) {
         // Amber send button - matches the scratchlist drawer accent.
@@ -660,15 +668,12 @@ export function UnifiedButton(props: {
         ariaLabel = t('scratchlist.sendToScratchlist')
     } else if (hasText) {
         icon = <SendIcon />
-        className = 'bg-black text-white'
         ariaLabel = t('composer.send')
     } else if (props.voiceEnabled) {
         icon = <VoiceAssistantIcon size={iconSize} />
-        className = 'bg-black text-white'
         ariaLabel = props.voiceLabel ?? t('composer.voice')
     } else {
         icon = <SendIcon />
-        className = 'bg-[#C0C0C0] text-white'
         ariaLabel = t('composer.send')
     }
 
@@ -693,7 +698,7 @@ export function UnifiedButton(props: {
                 title={ariaLabel}
                 data-testid="composer-unified-button"
                 data-size={fillHeight ? 'fill' : 'compact'}
-                className={`flex ${unifiedButtonSizeClass(fillHeight)} items-center justify-center transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${className}`}
+                className={`flex ${unifiedButtonSizeClass(fillHeight)} appearance-none items-center justify-center border-0 transition-none disabled:cursor-not-allowed disabled:[&>svg]:opacity-40 ${className}`}
             >
                 {icon}
             </button>
@@ -884,7 +889,7 @@ export function ComposerButtons(props: {
     }, [api])
 
     return (
-        <div className="flex shrink-0 items-center gap-1 px-2 pb-2">
+        <ComposerToolbarRow>
             <div
                 data-testid="composer-toolbar-items"
                 className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
@@ -1162,6 +1167,6 @@ export function ComposerButtons(props: {
                     }
                 />
             )}
-        </div>
+        </ComposerToolbarRow>
     )
 }

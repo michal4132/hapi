@@ -1,3 +1,4 @@
+import { SESSION_FIELD_CLASS_NAME, SESSION_LABEL_CLASS_NAME } from './formStyles'
 import type { RefObject } from 'react'
 import type { SessionType } from './types'
 import { useTranslation } from '@/lib/use-translation'
@@ -13,8 +14,8 @@ export function SessionTypeSelector(props: {
     const { t } = useTranslation()
 
     return (
-        <div className="flex flex-col gap-1.5 px-3 py-3">
-            <label className="text-xs font-medium text-[var(--app-hint)]">
+        <div className={SESSION_FIELD_CLASS_NAME}>
+            <label className={SESSION_LABEL_CLASS_NAME}>
                 {t('newSession.type')}
             </label>
             <div className="flex flex-col gap-1.5">
