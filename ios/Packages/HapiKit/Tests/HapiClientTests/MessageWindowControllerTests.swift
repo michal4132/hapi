@@ -118,7 +118,7 @@ struct MessageWindowControllerTests {
 
     // MARK: - Tail sync
 
-    @Test func coldSyncRequestsTheInitialPageSize() async {
+    @Test func coldSyncRequestsAFullRecentPage() async {
         let provider = GatedMessagesProvider()
         let controller = MessageWindowController(sessionId: "s", provider: provider)
 
@@ -130,7 +130,7 @@ struct MessageWindowControllerTests {
             Issue.record("cold sync should request the latest page, got \(requests[0])")
             return
         }
-        #expect(limit == MessageWindowConstants.initialPageSize)
+        #expect(limit == 200)
 
         await provider.release(latestPage([agentRow(id: "a-1", seq: 1, at: 1000)], epoch: 0))
         await sync.value

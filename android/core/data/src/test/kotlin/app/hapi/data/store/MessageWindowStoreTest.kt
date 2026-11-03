@@ -9,7 +9,6 @@ import app.hapi.protocol.window.MessageViewMode
 import app.hapi.protocol.window.MessagePosition
 import app.hapi.protocol.window.OlderLoadOutcome
 import app.hapi.protocol.window.PersistedMessageWindow
-import app.hapi.protocol.window.INITIAL_PAGE_SIZE
 import app.hapi.protocol.window.PAGE_SIZE
 import app.hapi.protocol.window.asWindowMessage
 import app.hapi.protocol.window.buildOptimisticMessage
@@ -253,7 +252,7 @@ class MessageWindowStoreTest {
     }
 
     @Test
-    fun `cold sync requests the initial page size`() = runTest {
+    fun `cold sync requests a full recent page`() = runTest {
         val api = GatedMessagesApi()
         val store = MessageWindowStore("s", api, backgroundScope)
 
@@ -261,7 +260,7 @@ class MessageWindowStoreTest {
         runCurrent()
         assertEquals(1, api.requests.size)
         assertTrue(api.requests.single() is MessagesQuery.Latest)
-        assertEquals(INITIAL_PAGE_SIZE, (api.requests.single() as MessagesQuery.Latest).limit)
+        assertEquals(200, (api.requests.single() as MessagesQuery.Latest).limit)
 
         api.release(latestPage(listOf(agentRow("a-1", 1, 1000)), epoch = 0))
         sync.join()

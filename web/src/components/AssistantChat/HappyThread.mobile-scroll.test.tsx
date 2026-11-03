@@ -640,6 +640,77 @@ describe('keyboard viewport resizing', () => {
     })
 })
 
+describe('history layout anchoring', () => {
+    it('preserves unreported touch scrolling when resize arrives before the scroll event', () => {
+        const { viewport } = renderThread()
+        act(() => { vi.advanceTimersByTime(1_800) })
+        const messages = document.createElement('div')
+        messages.className = 'happy-thread-messages'
+        const message = document.createElement('div')
+        message.id = 'momentum-row'
+        messages.append(message)
+        viewport.append(messages)
+        let position = 500
+        vi.spyOn(viewport, 'getBoundingClientRect').mockImplementation(() => ({
+            top: 0, bottom: 530, height: 530
+        } as DOMRect))
+        vi.spyOn(message, 'getBoundingClientRect').mockImplementation(() => ({
+            top: position - viewport.scrollTop, bottom: position - viewport.scrollTop + 100
+        } as DOMRect))
+        viewport.scrollTop = 400
+        fireEvent.scroll(viewport)
+        viewport.scrollTop = 350 // native momentum, event not delivered yet
+        position += 200 // older content finishes layout in the same frame
+        resize(viewport)
+        expect(viewport.scrollTop).toBe(550)
+        fireEvent.scroll(viewport)
+        position += 100
+        resize(viewport)
+        expect(viewport.scrollTop).toBe(650)
+    })
+
+    it('preserves the reading row through delayed layout and follows subsequent user scrolling', () => {
+        const { viewport } = renderThread()
+        act(() => { vi.advanceTimersByTime(1_800) })
+        const messages = document.createElement('div')
+        messages.className = 'happy-thread-messages'
+        const message = document.createElement('div')
+        message.id = 'reading-row'
+        messages.append(message)
+        viewport.append(messages)
+        let position = 500
+        vi.spyOn(viewport, 'getBoundingClientRect').mockImplementation(() => ({
+            top: 0, bottom: 530, height: 530
+        } as DOMRect))
+        vi.spyOn(message, 'getBoundingClientRect').mockImplementation(() => ({
+            top: position - viewport.scrollTop, bottom: position - viewport.scrollTop + 100
+        } as DOMRect))
+        viewport.scrollTop = 400
+        fireEvent.scroll(viewport)
+        position += 200
+        resize(viewport)
+        expect(viewport.scrollTop).toBe(600)
+        const regrouped = document.createElement('div')
+        regrouped.id = 'new-group'
+        messages.prepend(regrouped)
+        vi.spyOn(regrouped, 'getBoundingClientRect').mockImplementation(() => ({
+            top: 620 - viewport.scrollTop, bottom: position - viewport.scrollTop
+        } as DOMRect))
+        // The correction's scroll event must not adopt the new group's top.
+        fireEvent.scroll(viewport)
+        position += 100
+        resize(viewport)
+        expect(viewport.scrollTop).toBe(700)
+        regrouped.remove()
+        // A later user movement becomes the new anchor, not the old offset.
+        viewport.scrollTop = 500
+        fireEvent.scroll(viewport)
+        position += 100
+        resize(viewport)
+        expect(viewport.scrollTop).toBe(600)
+    })
+})
+
 describe('explicit tail scrolling', () => {
     it('renders the unread count inside the compact bottom control', () => {
         const { container } = renderThread(vi.fn(), 7)
@@ -850,6 +921,50 @@ describe('width reflow inside a long message', () => {
 })
 
 describe('search target loading', () => {
+    it('keeps a searched reading position through late layout and keyboard resizing', async () => {
+        const consumed = vi.fn()
+        searchTargetTestState.extras = { messagesVersion: 1, historyVersion: 0 }
+        searchTargetTestState.renderMessages = () => (
+            <div id="search-reading-row" data-hapi-source-message-id="target-message">target</div>
+        )
+        const { renderHappyThread } = renderSearchThread({
+            initialTargetMessageId: 'target-message', initialTargetMessageQuery: 'target',
+            onLoadMessageContext: vi.fn().mockResolvedValue(true), onInitialTargetConsumed: consumed,
+            messagesVersion: 1, historyVersion: 0, rawMessagesCount: 1
+        })
+        const result = render(renderHappyThread())
+        const viewport = result.container.querySelector<HTMLElement>('.chat-scroll-y')!
+        let position = 1_500
+        let height = 600
+        Object.defineProperties(viewport, {
+            scrollHeight: { configurable: true, value: 3_000 },
+            clientHeight: { configurable: true, get: () => height }
+        })
+        const originalRect = HTMLElement.prototype.getBoundingClientRect
+        const geometry = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+            if (this === viewport) return { top: 0, bottom: height, height } as DOMRect
+            if (this.closest('#search-reading-row')) {
+                return { top: position - viewport.scrollTop, bottom: position - viewport.scrollTop + 100, height: 100 } as DOMRect
+            }
+            return originalRect.call(this)
+        })
+        try {
+            await act(async () => { await vi.advanceTimersByTimeAsync(100) })
+            expect(consumed).toHaveBeenCalledTimes(1)
+            expect(viewport.scrollTop).toBe(1_250)
+            // No scroll event is required between the deliberate search jump
+            // and a late image/tool expansion above its target.
+            position += 200
+            resize(viewport)
+            expect(viewport.scrollTop).toBe(1_450)
+            height = 400
+            resize(viewport)
+            expect(viewport.scrollTop).toBe(1_450)
+        } finally {
+            geometry.mockRestore()
+        }
+    })
+
     it('keeps both navigation arrows active for a single result and re-jumps to it', async () => {
         const onLoadMessageContext = vi.fn().mockResolvedValue(true)
         const onInitialTargetConsumed = vi.fn()
@@ -1010,7 +1125,7 @@ describe('search target loading', () => {
             await Promise.resolve()
         })
 
-        expect(scrollTo).toHaveBeenCalledWith(expect.objectContaining({ behavior: 'smooth' }))
+        expect(scrollTo).toHaveBeenCalledWith(expect.objectContaining({ behavior: 'auto' }))
         result.rerender(renderHappyThread(null))
         scrollTo.mockClear()
         act(() => {

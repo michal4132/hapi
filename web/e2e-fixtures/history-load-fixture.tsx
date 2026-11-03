@@ -16,6 +16,7 @@ import { useHappyRuntime } from '../src/lib/assistant-runtime'
 import { HappyThread } from '../src/components/AssistantChat/HappyThread'
 import type { ChatBlock } from '../src/chat/types'
 import { getMessageWindowState } from '../src/lib/message-window-store'
+import { getChatScrollTop, scrollChatToTopOffset } from '../src/lib/chat-scroll-geometry'
 import { buildConversationOutline } from '../src/chat/outline'
 
 // Drives the real message-window store + chat pipeline + HappyThread against a
@@ -31,6 +32,8 @@ const SWITCH_TOTAL_MESSAGES = 220
 const BASE_AT = 1_700_000_000_000
 
 type Probe = {
+    getScrollTop: () => number
+    scrollToTopOffset: (top: number) => void
     requests: { sessionId?: string; direction: string; beforeSeq: number | null; limit: number | undefined; at: number }[]
     loadMore: () => Promise<unknown>
     refetch: () => Promise<void>
@@ -59,6 +62,8 @@ let releaseBeforeResponse = () => {}
 let currentActiveSessionId = SESSION_ID
 
 window.__probe = {
+    getScrollTop: () => getChatScrollTop(document.querySelector<HTMLElement>('.app-scroll-y')!),
+    scrollToTopOffset: (top) => scrollChatToTopOffset(document.querySelector<HTMLElement>('.app-scroll-y')!, top),
     requests: [],
     loadMore: async () => {},
     refetch: async () => {},
@@ -107,7 +112,7 @@ window.__probe = {
 // - ?navigationMedia=1 — include generated-image previews in older history.
 // - ?sessionSwitch=1 — render session-switch buttons between a preload-margin
 //   overflow session and a short-tail collapsed-tools session while honoring
-//   the production 20-row latest page size.
+//   the production 200-row latest page size.
 const fixtureParams = new URLSearchParams(window.location.search)
 const navigationShell = fixtureParams.has('navigationShell')
 const navigationMedia = fixtureParams.has('navigationMedia')
@@ -144,7 +149,7 @@ function createFixtureMessage(seq: number, content: DecryptedMessage['content'])
 function buildOverflowMarginMessages(): DecryptedMessage[] {
     return Array.from({ length: SWITCH_TOTAL_MESSAGES }, (_, index) => {
         const seq = index + 1
-        if (seq <= 200) {
+        if (seq <= 20) {
             return createFixtureMessage(seq, {
                 role: 'user',
                 content: { type: 'text', text: `Overflow-margin older ${seq}` }
@@ -187,7 +192,7 @@ function buildOverflowMarginMessages(): DecryptedMessage[] {
 function buildShortTailMessages(): DecryptedMessage[] {
     return Array.from({ length: SWITCH_TOTAL_MESSAGES }, (_, index) => {
         const seq = index + 1
-        if (seq <= 198) {
+        if (seq <= 18) {
             return createFixtureMessage(seq, {
                 role: 'user',
                 content: { type: 'text', text: `Short-tail older ${seq}` }
@@ -375,6 +380,33 @@ const fakeApi = {
                     nextAfterAt: null,
                     snapshotHeadSeq: null,
                     snapshotHeadAt: null
+                })
+            }
+        }
+
+        // Tail catch-up must obey the production after-page contract. A
+        // structural reset deliberately discards retained pages, so returning
+        // a reset for every ordinary catch-up would invalidate these tests.
+        if (direction === 'after' && !(epochBump && beforeAttempts > 0)) {
+            const cursorAt = query.afterAt ?? 0
+            const cursorSeq = query.afterSeq ?? 0
+            const newer = sourceMessages.filter((message) => {
+                const position = positionOf(message)
+                return position.at > cursorAt || (position.at === cursorAt && position.seq > cursorSeq)
+            })
+            const pageMessages = newer.slice(0, limit)
+            const newest = pageMessages.at(-1)
+            const head = sourceMessages.at(-1)!
+            return {
+                messages: pageMessages,
+                page: pageFrom(pageMessages, {
+                    direction: 'after', limit, reset: false,
+                    hasMore: newer.length > pageMessages.length,
+                    nextBeforeAt: null, nextBeforeSeq: null,
+                    nextAfterAt: newest ? positionOf(newest).at : cursorAt,
+                    nextAfterSeq: newest?.seq ?? cursorSeq,
+                    snapshotHeadAt: positionOf(head).at,
+                    snapshotHeadSeq: head.seq ?? null
                 })
             }
         }

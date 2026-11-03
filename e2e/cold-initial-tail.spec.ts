@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 
-test('cold sessions request a small latest page and keep older loads at 200', async ({ page }) => {
+test('cold sessions request a full latest page and keep older loads at 200', async ({ page }) => {
     await page.goto('/e2e-fixtures/history-load-fixture.html?coldInitial=1')
     const viewport = page.locator('.app-scroll-y')
     await expect(viewport).toBeVisible()
@@ -12,11 +12,11 @@ test('cold sessions request a small latest page and keep older loads at 200', as
         childCount: document.querySelector('.happy-thread-messages')?.childElementCount ?? 0
     }))).toEqual({
         direction: 'latest',
-        limit: 20,
+        limit: 200,
         childCount: expect.any(Number)
     })
 
-    await expect.poll(async () => await page.evaluate(() => window.__probe.windowState().messageCount)).toBe(20)
+    await expect.poll(async () => await page.evaluate(() => window.__probe.windowState().messageCount)).toBe(200)
     await expect(page.getByText('Fixture message 1200', { exact: true })).toBeVisible()
 
     // Call the same loadMore callback that the top sentinel invokes. The

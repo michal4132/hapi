@@ -26,8 +26,8 @@ public enum MessageWindowConstants {
     /// Live calls are a handful; the bound keeps a pathological window from
     /// fanning out requests.
     public static let gapRowRefreshLimit = 20
-    /// Request size for a genuinely cold latest page, prioritizing first paint.
-    public static let initialPageSize = 20
+    /// Load a full recent page on cold entry, matching the web reference.
+    public static let initialPageSize = 200
 }
 
 public enum MessageViewMode: String, Sendable {

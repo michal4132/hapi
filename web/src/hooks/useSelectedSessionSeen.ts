@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, type RefObject } from 'react'
 import { followSessionTail, markRenderedSessionSeen, pendingUnreadId } from '@/lib/sessionLastSeen'
 import { useDocumentVisibility } from './useDocumentVisibility'
+import { getChatDistanceFromBottom } from '@/lib/chat-scroll-geometry'
 
 function tailIsVisible(viewport: HTMLElement, messages: HTMLElement): boolean {
     if (document.visibilityState !== 'visible' || viewport.clientHeight <= 0) return false
-    if (viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 2) return true
+    if (getChatDistanceFromBottom(viewport) <= 2) return true
     // The transcript can be fully visible before the trailing layout padding is.
     const tail = messages.getBoundingClientRect()
     const view = viewport.getBoundingClientRect()

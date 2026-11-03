@@ -373,6 +373,22 @@ html:has([data-viewport-scroll-owner]) #root {
     touch-action: pan-y;
 }
 
+/* Only the viewport is reversed; message DOM and reading order are unchanged.
+ * Prepending older rows grows upward without moving the native scroll offset,
+ * so iOS can keep an active swipe/momentum gesture throughout a fast load.
+ * Disable browser anchoring on the whole scroll container: anchoring a wrapper
+ * would otherwise compensate for the growth a second time. */
+.chat-scroll-y {
+    display: flex;
+    flex-direction: column-reverse;
+    overflow-anchor: none;
+}
+
+.chat-scroll-content {
+    flex: none;
+    min-height: 100%;
+}
+
 /* Keep file-preview content aligned to the previous left edge while reserving
  * the scrollbar slot on the right on both touch and pointer devices. */
 .file-preview-scroll-y {

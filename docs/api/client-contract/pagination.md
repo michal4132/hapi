@@ -103,10 +103,10 @@ Client contract:
 Run after connect, after an SSE `resume: 'gap'` handshake, on session open, and when told to (`messages-invalidated`). Reference: `runTailSync` in `web/src/lib/message-window-store.ts`.
 
 1. **No usable state** (no newest cursor, no cached epoch, or a reset is pending):
-   - For a genuinely cold window with no cursor and no pending structural reset, request `GET …/messages?limit=20` (latest) so the newest usable conversation content can paint quickly.
+   - For a genuinely cold window with no cursor and no pending structural reset, request `GET …/messages?limit=200` (latest). A full recent page avoids sparse first paint when tool records collapse into fewer visible blocks.
    - For a pending structural reset, request the normal full latest page with `limit=200`.
    - Replace/merge into the window, store `page.epoch`, `nextBefore*` (older-page cursor) and `snapshotHead*` (newest cursor). Done.
-2. **Cached re-entry with a usable cursor**: `GET …/messages?limit=20` (latest), replace the stale server window while preserving queued/concurrent rows, then expose `nextBefore*` for older-history loading. Done.
+2. **Cached re-entry with a usable cursor**: `GET …/messages?limit=200` (latest), replace the stale server window while preserving queued/concurrent rows, then expose `nextBefore*` for older-history loading. Done.
 3. **Have cursor + epoch outside activation**: loop
    - `GET …/messages?afterSeq&afterAt&epoch[&untilSeq&untilAt]&limit=200`, where `after` starts at your newest cursor and `until` is the `snapshotHead*` captured from the **first** response of the loop (fixes the target so the loop terminates).
    - `page.reset` or `direction: 'latest'` ⇒ replace the window with this page; stop.
@@ -123,9 +123,9 @@ Constants from the web reference (`web/src/lib/message-window-store.ts`):
 
 | Constant | Value | Meaning |
 |---|---|---|
-| `INITIAL_PAGE_SIZE` | 20 | Request size for the cold latest page used to prioritize first paint. |
+| `INITIAL_PAGE_SIZE` | 200 | Full recent page requested on cold entry. |
 | `PAGE_SIZE` | 200 | Request size for ordinary latest/reset, forward, and older-page fetches. |
-| `CACHED_REENTRY_PAGE_SIZE` | 20 | First latest-tail page for a cached session re-entry. |
+| `CACHED_REENTRY_PAGE_SIZE` | 200 | First latest-tail page for a cached session re-entry. |
 | `VISIBLE_WINDOW_SIZE` | 400 | Max regular rows kept in **tail** mode (following live bottom). |
 | `HISTORY_WINDOW_SIZE` | 600 | Max regular rows kept in **history** mode (user scrolled back). |
 | `OLDER_LOAD_WINDOW_SIZE` | 800 | Temporary cap while an older page is being merged (prepend). |

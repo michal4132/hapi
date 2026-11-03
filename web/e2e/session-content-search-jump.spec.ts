@@ -462,7 +462,13 @@ test('content search can jump to the same historical message repeatedly', async 
         await searchButton.click()
         const searchInput = page.getByRole('searchbox')
         await expect(searchInput).toBeVisible()
-        await page.getByTestId('session-list-search-scope').click()
+        const scope = page.getByTestId('session-list-search-scope')
+        // Back navigation can preserve the sidebar's selected search scope.
+        // Enter content mode explicitly instead of toggling it back off.
+        if (await scope.getAttribute('data-search-scope') !== 'content') {
+            await scope.click()
+        }
+        await expect(scope).toHaveAttribute('data-search-scope', 'content')
         await searchInput.fill('cache')
 
         const row = page.locator('.session-list-item').filter({
@@ -536,7 +542,12 @@ test('content search locates the reported ancient hit without fetching the overs
         if (url.includes(`/api/sessions/${hit.session.id}/messages/${hit.match.messageId}/context`)) {
             contextRequests.push(url)
         } else if (url.includes(`/api/sessions/${hit.session.id}/messages?`)) {
-            latestRequests.push(url)
+            const query = new URL(url).searchParams
+            // A short historical context may page forward to fill the
+            // viewport. Only an unbounded latest request defeats the jump.
+            if (!query.has('afterSeq') && !query.has('beforeSeq')) {
+                latestRequests.push(url)
+            }
         }
     })
 

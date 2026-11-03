@@ -38,28 +38,17 @@ import { getSessionProjectLabel, getSessionProjectPath } from '@/lib/sessionProj
 import { formatRelativeTime } from '@/lib/relativeTime'
 import { formatSessionHeaderTimestamp } from '@/lib/sessionHeaderTimestamp'
 import { getShareTurnReasoningLabel, selectShareTurnMetadata } from '@/lib/shareTurnMetadata'
-import { useTransientScrollbar } from '@/hooks/useTransientScrollbar'
 import { queryKeys } from '@/lib/query-keys'
 import { useSessionInputTranslation } from '@/hooks/useSessionInputTranslation'
 import { useMinuteTick } from '@/hooks/useMinuteTick'
 import { matchesSearchQuery } from '@hapi/protocol'
-
-type ScrollAnchor = {
-    id: string
-    topOffset: number
-}
-
-type PrependAnchorMetrics = {
-    bottomOffset: number
-    height: number
-}
+import { captureScrollAnchor, restoreScrollAnchor, ChatScrollPosition, type ScrollAnchor, type ScrollSnapshot } from '@/lib/chat-scroll-position'
+import { getChatDistanceFromBottom, getChatScrollTop, scrollChatToBottom, scrollChatToTopOffset } from '@/lib/chat-scroll-geometry'
 
 type PendingScrollRestore = {
     runId: number
-    anchor: ScrollAnchor | null
-    prependFirstCardMetrics: PrependAnchorMetrics | null
-    scrollTop: number
-    scrollHeight: number
+    snapshot: ScrollSnapshot | null
+    firstCardHeight: number
     targetHistoryVersion: number | null
     preserveTail: boolean
 }
@@ -137,7 +126,6 @@ export function prependMissingUserSnapshot(
     return [fallbackSnapshot, ...snapshots]
 }
 
-const MESSAGE_ANCHOR_SELECTOR = '.happy-thread-messages > [id]'
 const SEARCH_TARGET_HIGHLIGHT_CLASS = 'hapi-message-search-target'
 const PENDING_REQUEST_TARGET_HIGHLIGHT_CLASS = 'hapi-message-pending-target'
 const SEARCH_TARGET_MATCH_ATTRIBUTE = 'data-hapi-source-search-match'
@@ -270,46 +258,9 @@ export function anchorMessageIdFromAnchor(anchor: ScrollAnchor | null): string |
     return parts.length > 1 ? parts[1]! : null
 }
 
-export function captureScrollAnchor(viewport: HTMLElement): ScrollAnchor | null {
-    const viewportRect = viewport.getBoundingClientRect()
-    const messages = Array.from(viewport.querySelectorAll<HTMLElement>(MESSAGE_ANCHOR_SELECTOR))
-    for (const message of messages) {
-        const rect = message.getBoundingClientRect()
-        if (rect.bottom > viewportRect.top && rect.top < viewportRect.bottom) {
-            return {
-                id: message.id,
-                topOffset: rect.top - viewportRect.top
-            }
-        }
-    }
-    return null
-}
-
-function capturePrependFirstCardMetrics(
-    viewport: HTMLElement,
-    anchor: ScrollAnchor | null
-): PrependAnchorMetrics | null {
-    const firstMessage = viewport.querySelector<HTMLElement>(MESSAGE_ANCHOR_SELECTOR)
-    if (!anchor || !firstMessage || firstMessage.id !== anchor.id) {
-        return null
-    }
-    const viewportRect = viewport.getBoundingClientRect()
-    const rect = firstMessage.getBoundingClientRect()
-    return {
-        bottomOffset: rect.bottom - viewportRect.top,
-        height: rect.height
-    }
-}
-
-export function restoreScrollAnchor(viewport: HTMLElement, anchor: ScrollAnchor): boolean {
-    const target = document.getElementById(anchor.id)
-    if (!target || !viewport.contains(target)) {
-        return false
-    }
-    const viewportRect = viewport.getBoundingClientRect()
-    const targetRect = target.getBoundingClientRect()
-    viewport.scrollTop += targetRect.top - viewportRect.top - anchor.topOffset
-    return true
+function captureFirstCardHeight(viewport: HTMLElement, snapshot: ScrollSnapshot): number {
+    const first = viewport.querySelector<HTMLElement>('.happy-thread-messages > [id]')
+    return first && first.id === snapshot.anchor?.id ? first.getBoundingClientRect().height : 0
 }
 
 export async function locateOutlineTargetMessage(options: LocateOutlineTargetOptions): Promise<HTMLElement | null> {
@@ -416,12 +367,8 @@ function scrollSearchTargetIntoView(target: HTMLElement, preferredViewport?: HTM
     const viewportRect = viewport.getBoundingClientRect()
     const targetCenter = (targetRect.top + targetRect.bottom) / 2
     const viewportCenter = (viewportRect.top + viewportRect.bottom) / 2
-    const maxScrollTop = Math.max(0, viewport.scrollHeight - viewport.clientHeight)
-    const nextScrollTop = Math.min(
-        maxScrollTop,
-        Math.max(0, viewport.scrollTop + targetCenter - viewportCenter)
-    )
-    viewport.scrollTo({ top: nextScrollTop, behavior: 'smooth' })
+    const nextScrollTop = getChatScrollTop(viewport) + targetCenter - viewportCenter
+    scrollChatToTopOffset(viewport, nextScrollTop, 'auto')
 }
 
 function removeSearchMatchMarker(marker: HTMLElement, target: HTMLElement): void {
@@ -862,7 +809,6 @@ export function HappyThread(props: {
     const appliedMessagesVersion = runtimeExtras?.messagesVersion ?? props.messagesVersion
     const appliedHistoryVersion = runtimeExtras?.historyVersion ?? props.historyVersion
     const viewportRef = useRef<HTMLDivElement | null>(null)
-    useTransientScrollbar(viewportRef, 'right')
     const contentRef = useRef<HTMLDivElement | null>(null)
     const messagesRef = useRef<HTMLDivElement | null>(null)
     const [pullToLoadState, setPullToLoadState] = useState<PullToLoadState>('idle')
@@ -873,6 +819,7 @@ export function HappyThread(props: {
     const shareTurnIdRef = useRef(0)
     const topSentinelRef = useRef<HTMLDivElement | null>(null)
     const pendingScrollRef = useRef<PendingScrollRestore | null>(null)
+    const scrollPositionRef = useRef(new ChatScrollPosition())
     const isLoadingMoreRef = useRef(props.isLoadingMoreMessages)
     const hasMoreMessagesRef = useRef(props.hasMoreMessages)
     const isSyncingTailRef = useRef(props.isSyncingTail)
@@ -1015,7 +962,13 @@ export function HappyThread(props: {
             // Resolved when the page is applied, so a reader who scrolled
             // during the request keeps the row they are on rather than the
             // one they started from.
-            void load(() => anchorMessageIdFromAnchor(pendingForwardAnchorRef.current))
+            void load(() => {
+                const currentViewport = viewportRef.current
+                if (currentViewport) {
+                    pendingForwardAnchorRef.current = scrollPositionRef.current.preparePrepend(currentViewport).anchor
+                }
+                return anchorMessageIdFromAnchor(pendingForwardAnchorRef.current)
+            })
                 .finally(() => { loadingNewerRef.current = false })
         }
     }, [])
@@ -1077,6 +1030,9 @@ export function HappyThread(props: {
             : null
         if (searchTargetInputKeyRef.current === inputKey) return
         searchTargetInputKeyRef.current = inputKey
+        // A deliberate search replaces the reading location. Old geometry
+        // must not restore the previous window while its context is loading.
+        scrollPositionRef.current.reset()
         activeSearchMatchRequestIdRef.current = props.searchRequestId
         setActiveSearchMatchId(initialSearchTargetId || null)
     }, [hasSearchTarget, initialSearchTargetId, props.searchRequestId, props.sessionId, targetSearchQuery])
@@ -1213,6 +1169,14 @@ export function HappyThread(props: {
         setIsLocatingSearchTarget(false)
         props.onSearchTargetDismissed?.()
     }, [props.onSearchTargetDismissed, releaseSearchTargetHistoryLock])
+    const scrollToSearchTarget = useCallback((target: HTMLElement) => {
+        const viewport = viewportRef.current
+        scrollSearchTargetIntoView(target, viewport)
+        if (viewport) {
+            scrollPositionRef.current.capture(viewport)
+            lastScrollTopRef.current = viewport.scrollTop
+        }
+    }, [])
     const scheduleSearchTargetScroll = useCallback((
         targetMessageId: string,
         query: string | undefined,
@@ -1241,10 +1205,10 @@ export function HappyThread(props: {
                 }
             }
             if (target.isConnected) {
-                scrollSearchTargetIntoView(target, viewportRef.current)
+                scrollToSearchTarget(target)
             }
         }, delay))
-    }, [clearSearchTargetScrollTimers])
+    }, [clearSearchTargetScrollTimers, scrollToSearchTarget])
 
     const clearCoverageCheckTimer = useCallback(() => {
         if (coverageCheckTimerRef.current !== null) {
@@ -1375,25 +1339,24 @@ export function HappyThread(props: {
             if (viewport.scrollTop > lastScrollTopRef.current) {
                 keyboardResumeActive = false
             }
+            const scrollTop = getChatScrollTop(viewport)
             const intent = getScrollIntent({
-                scrollTop: viewport.scrollTop,
+                scrollTop,
                 scrollHeight: viewport.scrollHeight,
                 clientHeight: viewport.clientHeight,
-                previousScrollTop: lastScrollTopRef.current
+                // Direction comes from native movement, not from older rows
+                // increasing the logical distance from the top.
+                previousScrollTop: scrollTop + lastScrollTopRef.current - viewport.scrollTop
             })
             lastScrollTopRef.current = viewport.scrollTop
 
-            // A slow older-page request must not restore the position from
-            // when it started after the user has already scrolled elsewhere.
-            // Keep the pending baseline aligned with the latest visible row;
-            // the eventual prepend will preserve that row instead.
             const pending = pendingScrollRef.current
-            if (pending && historyLoaderRef.current.runId === pending.runId) {
-                const anchor = captureScrollAnchor(viewport)
-                pending.anchor = anchor
-                pending.prependFirstCardMetrics = capturePrependFirstCardMetrics(viewport, anchor)
-                pending.scrollTop = viewport.scrollTop
-                pending.scrollHeight = viewport.scrollHeight
+            // One geometry owner handles both scroll and resize callbacks.
+            // Freeze it only while a published prepend awaits its DOM commit.
+            if (historyLoaderRef.current.phase !== 'awaiting-render') {
+                if (autoScrollEnabledRef.current) scrollPositionRef.current.capture(viewport)
+                else scrollPositionRef.current.reconcile(viewport)
+                lastScrollTopRef.current = viewport.scrollTop
             }
 
             // Same hazard for a pending forward page: restoring the anchor
@@ -1439,7 +1402,7 @@ export function HappyThread(props: {
                         && !hasBlockingScrollRestore()
                         && !intent.isNearBottom
                     ) {
-                        viewport.scrollTo({ top: viewport.scrollHeight, behavior: 'instant' })
+                        scrollChatToBottom(viewport)
                         lastScrollTopRef.current = viewport.scrollTop
                     }
                 }
@@ -1463,7 +1426,7 @@ export function HappyThread(props: {
                 setAutoScrollMode(true)
                 setAtBottomMode(true)
                 if (!intent.isNearBottom) {
-                    viewport.scrollTo({ top: viewport.scrollHeight, behavior: 'instant' })
+                    scrollChatToBottom(viewport)
                     lastScrollTopRef.current = viewport.scrollTop
                 }
                 return
@@ -1656,7 +1619,7 @@ export function HappyThread(props: {
             keyboardResumeActive = false
             updatePullToLoadState('idle')
             pullStartY = (
-                viewport.scrollTop <= 0
+                getChatScrollTop(viewport) <= 0
                 && hasMoreMessagesRef.current
                 && !isSyncingTailRef.current
                 && !isLoadingMoreRef.current
@@ -1671,7 +1634,7 @@ export function HappyThread(props: {
             if (pullStartY === null) {
                 return
             }
-            if (viewport.scrollTop > 0) {
+            if (getChatScrollTop(viewport) > 0) {
                 pullStartY = null
                 updatePullToLoadState('idle')
                 return
@@ -1686,7 +1649,7 @@ export function HappyThread(props: {
             if (isNestedScrollEvent(event)) return
             const shouldLoad = pullStartY !== null
                 && pullToLoadStateRef.current === 'ready'
-                && viewport.scrollTop <= 0
+                && getChatScrollTop(viewport) <= 0
             pullStartY = null
             updatePullToLoadState('idle')
             if (shouldLoad) {
@@ -1757,7 +1720,7 @@ export function HappyThread(props: {
         const viewport = viewportRef.current
         setShowScrollToBottom(false)
         if (viewport) {
-            viewport.scrollTo({ top: viewport.scrollHeight, behavior: 'instant' })
+            scrollChatToBottom(viewport)
             lastScrollTopRef.current = viewport.scrollTop
             checkVisibleReceipt()
         }
@@ -1772,7 +1735,7 @@ export function HappyThread(props: {
         if (content && typeof content.scrollIntoView === 'function') {
             content.scrollIntoView({ block: 'end', behavior: 'smooth' })
         } else {
-            viewport.scrollTo({ top: viewport.scrollHeight, behavior: 'smooth' })
+            scrollChatToBottom(viewport, 'smooth')
         }
     }, [])
 
@@ -1783,7 +1746,6 @@ export function HappyThread(props: {
         autoScrollEnabledRef.current = followLatest && atBottomRef.current
     }, [clearInitialScrollTimers])
 
-    // Scroll to bottom handler for the indicator button
     const scrollToBottom = useCallback(() => {
         userCancelledInitialTailRef.current = false
         if (activeSearchTargetId) {
@@ -1843,6 +1805,7 @@ export function HappyThread(props: {
             failureCount: 0,
             autoPaused: false
         }
+        scrollPositionRef.current.reset()
         initialScrollSessionRef.current = null
         initialScrollDeadlineRef.current = 0
         clearInitialScrollTimers()
@@ -1895,6 +1858,9 @@ export function HappyThread(props: {
             clearInitialScrollTimers()
             return
         }
+        // Cached rows can be browsed before the latest request settles. Keep
+        // that reading position and let history loading resume after refresh.
+        if (!autoScrollEnabledRef.current) return
         autoScrollEnabledRef.current = true
         atBottomRef.current = true
         onViewModeChangeRef.current('tail')
@@ -2088,7 +2054,7 @@ export function HappyThread(props: {
                     collapsed = collapsed.parentElement?.closest<HTMLDetailsElement>('details') ?? null
                 }
             }
-            scrollSearchTargetIntoView(matchMarker ?? target, viewportRef.current)
+            scrollToSearchTarget(matchMarker ?? target)
             scheduleSearchTargetScroll(targetMessageId, targetSearchQuery, target)
             if (!matchMarker) {
                 if (props.targetHighlightKind === 'pending-request') {
@@ -2182,6 +2148,7 @@ export function HappyThread(props: {
         releaseSearchTargetHistoryLock,
         scheduleSearchTargetRetry,
         scheduleSearchTargetScroll,
+        scrollToSearchTarget,
         appliedHistoryVersion,
         appliedMessagesVersion,
         props.historyVersion,
@@ -2234,7 +2201,7 @@ export function HappyThread(props: {
         const isPinnedAtTail = autoScrollEnabledRef.current
             && atBottomRef.current
             && !searchTargetHistoryLockRef.current
-            && viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= AUTO_SCROLL_RESUME_THRESHOLD_PX
+            && getChatDistanceFromBottom(viewport) <= AUTO_SCROLL_RESUME_THRESHOLD_PX
         const includePreloadMargin = options?.includePreloadMargin ?? !isPinnedAtTail
         if (!includePreloadMargin) {
             return viewport.scrollHeight <= viewport.clientHeight + 1
@@ -2323,19 +2290,16 @@ export function HappyThread(props: {
         }
 
         clearFailureRetryTimer()
-        const distanceFromBottom = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight
+        const distanceFromBottom = getChatDistanceFromBottom(viewport)
         const preserveTail = state.source === 'coverage'
             && autoScrollEnabledRef.current
             && atBottomRef.current
             && !searchTargetHistoryLockRef.current
             && distanceFromBottom <= AUTO_SCROLL_RESUME_THRESHOLD_PX
-        const anchor = captureScrollAnchor(viewport)
         pendingScrollRef.current = {
             runId,
-            anchor,
-            prependFirstCardMetrics: capturePrependFirstCardMetrics(viewport, anchor),
-            scrollTop: viewport.scrollTop,
-            scrollHeight: viewport.scrollHeight,
+            snapshot: null,
+            firstCardHeight: 0,
             targetHistoryVersion: null,
             preserveTail
         }
@@ -2364,6 +2328,9 @@ export function HappyThread(props: {
                     ) {
                         return false
                     }
+                    pending.snapshot = scrollPositionRef.current.preparePrepend(viewport)
+                    pending.firstCardHeight = captureFirstCardHeight(viewport, pending.snapshot)
+                    lastScrollTopRef.current = viewport.scrollTop
                     pending.targetHistoryVersion = historyVersion
                     historyLoaderRef.current = { ...current, phase: 'awaiting-render' }
                     return true
@@ -2439,7 +2406,7 @@ export function HappyThread(props: {
     const requestOlder = useCallback((source: HistoryLoadSource): Promise<OlderHistoryLoadResult> => {
         const viewport = viewportRef.current
         const movedAwayFromBottom = viewport != null
-            && viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight > AUTO_SCROLL_RESUME_THRESHOLD_PX
+            && getChatDistanceFromBottom(viewport) > AUTO_SCROLL_RESUME_THRESHOLD_PX
         const disableTailFollowingForUser = () => {
             initialScrollDeadlineRef.current = 0
             clearInitialScrollTimers()
@@ -2549,12 +2516,19 @@ export function HappyThread(props: {
             loadOlderPreservingScroll: loadOlderForOutline
         })
         if (target) {
-            target.scrollIntoView({ block: 'start', behavior: 'smooth' })
+            clearInitialScrollTimers()
+            initialScrollDeadlineRef.current = 0
             autoScrollEnabledRef.current = false
+            atBottomRef.current = false
+            tailScrollInProgressRef.current = false
+            onViewModeChangeRef.current('history')
+            // Use the chat viewport's geometry and adopt the selected row as
+            // the reading anchor, including after older pages were prepended.
+            scrollToSearchTarget(target)
         }
         props.onOutlineItemClick?.(item)
         props.onOutlineOpenChange(false)
-    }, [loadOlderForOutline, props.onOutlineItemClick, props.onOutlineOpenChange])
+    }, [clearInitialScrollTimers, loadOlderForOutline, props.onOutlineItemClick, props.onOutlineOpenChange, scrollToSearchTarget])
 
     useEffect(() => {
         if (searchTargetHistoryLockRef.current) {
@@ -2648,6 +2622,8 @@ export function HappyThread(props: {
                     ? anchor.topOffset * (height / anchor.height)
                     : anchor.topOffset
                 restoreScrollAnchor(viewport, { id: anchor.id, topOffset })
+                scrollPositionRef.current.capture(viewport)
+                lastScrollTopRef.current = viewport.scrollTop
             }
             anchor = captureReadingAnchor()
         })
@@ -2680,6 +2656,9 @@ export function HappyThread(props: {
                 && !hasBlockingScrollRestore()
             ) {
                 scrollToBottomInstant()
+            } else if (historyLoaderRef.current.phase !== 'awaiting-render' && viewportRef.current) {
+                scrollPositionRef.current.reconcile(viewportRef.current)
+                lastScrollTopRef.current = viewportRef.current.scrollTop
             }
             // Late content growth can leave the viewport near the top without
             // a scroll event. Submit demand through the same controller; an
@@ -2718,6 +2697,7 @@ export function HappyThread(props: {
         if (forwardAnchor) {
             const forwardViewport = viewportRef.current
             if (forwardViewport && restoreScrollAnchor(forwardViewport, forwardAnchor)) {
+                scrollPositionRef.current.capture(forwardViewport)
                 lastScrollTopRef.current = forwardViewport.scrollTop
             }
             pendingForwardAnchorRef.current = null
@@ -2744,28 +2724,16 @@ export function HappyThread(props: {
             if (shouldPreserveTail) {
                 scrollToBottomInstant()
             } else {
-                let restoredByAnchor = false
-                if (pending.anchor) {
-                    const target = document.getElementById(pending.anchor.id)
-                    if (target && viewport.contains(target)) {
-                        const metrics = pending.prependFirstCardMetrics
-                        if (metrics && metrics.height > 0) {
-                            const viewportRect = viewport.getBoundingClientRect()
-                            const targetRect = target.getBoundingClientRect()
-                            if (targetRect.height > metrics.height + 1) {
-                                viewport.scrollTop += targetRect.bottom - viewportRect.top - metrics.bottomOffset
-                                restoredByAnchor = true
-                            }
-                        }
-                        if (!restoredByAnchor) {
-                            restoredByAnchor = restoreScrollAnchor(viewport, pending.anchor)
-                        }
-                    }
+                const snapshot = pending.snapshot
+                if (!snapshot) return
+                // A previously visible first card can acquire older items above its
+                // existing contents when the new page joins the same tool group.
+                if (snapshot.anchor && pending.firstCardHeight > 0) {
+                    const row = viewport.ownerDocument.getElementById(snapshot.anchor.id)
+                    const growth = (row?.getBoundingClientRect().height ?? 0) - pending.firstCardHeight
+                    if (growth > 1) snapshot.anchor.topOffset -= growth
                 }
-                if (!restoredByAnchor) {
-                    const delta = viewport.scrollHeight - pending.scrollHeight
-                    viewport.scrollTop = pending.scrollTop + delta
-                }
+                scrollPositionRef.current.commitPrepend(viewport, snapshot)
             }
             const loaderState = historyLoaderRef.current
             if (loaderState.runId !== pending.runId || loaderState.phase !== 'awaiting-render') {
@@ -2998,7 +2966,7 @@ export function HappyThread(props: {
                 >
                     <div
                         ref={viewportRef}
-                        className="app-scroll-y chat-scroll-y scrollbar-auto-hide min-h-0 flex-1 overflow-x-hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--app-link)]"
+                        className="app-scroll-y chat-scroll-y min-h-0 flex-1 overflow-x-hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--app-link)]"
                         tabIndex={0}
                     >
                         <div ref={contentRef} className="chat-scroll-content mx-auto w-full max-w-content min-w-0 p-3">

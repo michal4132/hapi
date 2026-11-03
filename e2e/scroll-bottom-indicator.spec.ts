@@ -15,5 +15,5 @@ test('keeps the jump-to-bottom button visible while scrolling up', async ({ page
     if (process.env.HAPI_SCREENSHOT_PATH) await page.screenshot({ path: process.env.HAPI_SCREENSHOT_PATH })
     await button.click()
     await expect(button).toHaveCount(0)
-    await expect.poll(() => viewport.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThanOrEqual(1)
+    await expect.poll(() => viewport.evaluate(el => Math.abs(el.scrollTop))).toBeLessThanOrEqual(1)
 })

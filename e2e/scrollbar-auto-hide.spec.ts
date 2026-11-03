@@ -64,49 +64,6 @@ test.describe('session scrollbar auto-hide', () => {
         await expect(viewport).toHaveAttribute(SCROLLBAR_ATTRIBUTE, 'true')
         await expect(fallback).toHaveAttribute('data-visible', 'true')
     })
-
-    test('hides the main chat scrollbar after one second and keeps it visible on focus', async ({ page }) => {
-        await page.goto('/e2e-fixtures/history-load-fixture.html')
-
-        const viewport = page.locator('.chat-scroll-y')
-        await expect(viewport).toBeVisible()
-        const fallback = page.locator('.transient-scrollbar-fallback-right')
-        const fallbackThumb = fallback.locator('.transient-scrollbar-fallback-thumb')
-        await expect(fallback).toBeVisible()
-        await expect(fallback).toHaveAttribute('data-visible', 'true')
-        await expect(fallbackThumb).toHaveCSS('transition-property', /opacity/)
-        const transitions = await viewport.evaluate((element) => ({
-            surface: getComputedStyle(element).transitionProperty,
-            surfaceDuration: getComputedStyle(element).transitionDuration,
-            thumb: getComputedStyle(element, '::-webkit-scrollbar-thumb').transitionProperty,
-            thumbDuration: getComputedStyle(element, '::-webkit-scrollbar-thumb').transitionDuration,
-        }))
-        expect(transitions.surface).toContain('scrollbar-color')
-        expect(transitions.surfaceDuration).toBe(FADE_DURATION)
-        expect(transitions.thumb).toContain('background-color')
-        expect(transitions.thumbDuration).toBe(FADE_DURATION)
-        await expect(fallbackThumb).toHaveCSS('transition-duration', FADE_DURATION)
-        await expect(viewport).toHaveAttribute(SCROLLBAR_ATTRIBUTE, 'true')
-        await expectScrollbarToHide(viewport)
-        await expect(fallback).not.toHaveAttribute('data-visible')
-        await expect(fallbackThumb).toHaveCSS('opacity', '0')
-
-        await viewport.evaluate((element) => {
-            element.dispatchEvent(new Event('scroll'))
-        })
-        await expect(viewport).toHaveAttribute(SCROLLBAR_ATTRIBUTE, 'true')
-        await expect(fallback).toHaveAttribute('data-visible', 'true')
-        await expect(fallbackThumb).toHaveCSS('opacity', '1')
-        await expectScrollbarToHide(viewport)
-        await expect(fallback).not.toHaveAttribute('data-visible')
-
-        await viewport.focus()
-        await expect(viewport).toHaveAttribute(SCROLLBAR_ATTRIBUTE, 'true')
-        await expect(fallback).toHaveAttribute('data-visible', 'true')
-        await page.waitForTimeout(HIDE_DELAY_MS + 200)
-        await expect(viewport).toHaveAttribute(SCROLLBAR_ATTRIBUTE, 'true')
-        await expect(fallback).toHaveAttribute('data-visible', 'true')
-    })
 })
 
 for (const isMobile of [true, false]) {

@@ -454,7 +454,7 @@ it('fetches one older context page before first paint when the cold page is tool
         await syncTailMessages(createApi(getMessages), id)
 
         expect(getMessages).toHaveBeenCalledTimes(1)
-        expect(getMessages).toHaveBeenCalledWith(id, { limit: 20 })
+        expect(getMessages).toHaveBeenCalledWith(id, { limit: 200 })
     })
 
     it('does not fetch context when the cold page has conversation text', async () => {
@@ -477,7 +477,7 @@ it('fetches one older context page before first paint when the cold page is tool
 
     })
 
-    it('uses a small cold latest page while keeping older loads at full page size', async () => {
+    it('loads a full recent page on cold entry without waiting for viewport coverage', async () => {
         const id = sessionId('cold-initial-page')
         const latestMessages = Array.from({ length: INITIAL_PAGE_SIZE }, (_, index) =>
             makeAgentMessage({
@@ -504,7 +504,7 @@ it('fetches one older context page before first paint when the cold page is tool
 
         await syncTailMessages(api, id)
 
-        expect(getMessages).toHaveBeenCalledWith(id, { limit: INITIAL_PAGE_SIZE })
+        expect(getMessages).toHaveBeenCalledWith(id, { limit: 200 })
         expect(getMessageWindowState(id).messages).toHaveLength(INITIAL_PAGE_SIZE)
 
         await fetchOlderMessages(api, id)
@@ -665,7 +665,7 @@ it('fetches one older context page before first paint when the cold page is tool
         expect(getMessageWindowState(id).isSyncingTail).toBe(false)
     })
 
-    it('renders a persisted window immediately, then requests a small latest tail on re-entry', async () => {
+    it('renders a persisted window immediately, then requests a full latest page on re-entry', async () => {
         const id = sessionId('reentry')
         const cached = makeAgentMessage({ id: 'cached', seq: 40, at: 40_000 })
         sessionStorage.setItem(`hapi:message-window:v2:${id}`, JSON.stringify({
@@ -688,7 +688,7 @@ it('fetches one older context page before first paint when the cold page is tool
         const getMessages = vi.fn(async () => await response.promise)
         const syncing = syncTailMessages(createApi(getMessages), id)
 
-        expect(getMessages).toHaveBeenCalledWith(id, { limit: INITIAL_PAGE_SIZE })
+        expect(getMessages).toHaveBeenCalledWith(id, { limit: 200 })
         expect(getMessageWindowState(id).messages.map((message) => message.id)).toEqual(['cached'])
         expect(getMessageWindowState(id).isSyncingTail).toBe(true)
         // Cached re-entry exposes the in-flight catch-up window so the view
@@ -698,7 +698,7 @@ it('fetches one older context page before first paint when the cold page is tool
 
         const latest = makeAgentMessage({ id: 'latest', seq: 2_040, at: 2_040_000 })
         response.resolve(latestResponse([latest], {
-            limit: 20,
+            limit: 200,
             epoch: 3,
             hasMore: true,
             nextBeforeAt: 1_841_000,
@@ -780,10 +780,10 @@ it('fetches one older context page before first paint when the cold page is tool
         assertDuration()
         activateMessageWindow(id)
         const getMessages = vi.fn(async () => latestResponse(JSON.parse(JSON.stringify(tail)) as DecryptedMessage[], {
-            epoch: 3, limit: 20, hasMore: true, nextBeforeAt: 40_000, nextBeforeSeq: 40
+            epoch: 3, limit: 200, hasMore: true, nextBeforeAt: 40_000, nextBeforeSeq: 40
         }))
         await syncTailMessages(createApi(getMessages), id)
-        expect(getMessages).toHaveBeenCalledWith(id, { limit: 20 })
+        expect(getMessages).toHaveBeenCalledWith(id, { limit: 200 })
         assertDuration()
     })
 
@@ -812,7 +812,7 @@ it('fetches one older context page before first paint when the cold page is tool
         const getMessages = vi.fn(async () => latestResponse([latest], { epoch: 3 }))
         await syncTailMessages(createApi(getMessages), id)
 
-        expect(getMessages).toHaveBeenCalledWith(id, { limit: 20 })
+        expect(getMessages).toHaveBeenCalledWith(id, { limit: 200 })
         expect(getMessageWindowState(id).messages.map((message) => message.id)).toEqual([
             'local-1',
             'latest'
@@ -844,7 +844,7 @@ it('fetches one older context page before first paint when the cold page is tool
         const older = makeAgentMessage({ id: 'older', seq: 2_038, at: 2_038_000 })
         const getMessages = vi.fn()
             .mockResolvedValueOnce(latestResponse(latest, {
-                limit: INITIAL_PAGE_SIZE,
+                limit: 200,
                 epoch: 3,
                 hasMore: true,
                 nextBeforeAt: 2_039_000,
@@ -861,7 +861,7 @@ it('fetches one older context page before first paint when the cold page is tool
         await syncTailMessages(api, id)
         await fetchOlderMessages(api, id)
 
-        expect(getMessages.mock.calls[0]?.[1]).toEqual({ limit: INITIAL_PAGE_SIZE })
+        expect(getMessages.mock.calls[0]?.[1]).toEqual({ limit: 200 })
         expect(getMessages.mock.calls[1]?.[1]).toEqual({
             beforeAt: 2_039_000,
             beforeSeq: 2_039,
@@ -894,7 +894,7 @@ it('fetches one older context page before first paint when the cold page is tool
 
         await syncTailMessages(createApi(getMessages), id)
 
-        expect(getMessages).toHaveBeenCalledWith(id, { limit: INITIAL_PAGE_SIZE })
+        expect(getMessages).toHaveBeenCalledWith(id, { limit: 200 })
         expect(getMessageWindowState(id)).toMatchObject({
             messages: [cached],
             isSyncingTail: false,
@@ -919,7 +919,7 @@ it('fetches one older context page before first paint when the cold page is tool
         const response = deferred<MessagesResponse>()
         const getMessages = vi.fn(async () => await response.promise)
         const syncing = syncTailMessages(createApi(getMessages), id)
-        await vi.waitFor(() => expect(getMessages).toHaveBeenCalledWith(id, { limit: INITIAL_PAGE_SIZE }))
+        await vi.waitFor(() => expect(getMessages).toHaveBeenCalledWith(id, { limit: 200 }))
 
         const optimistic = makeUserMessage({
             id: 'local-1',
@@ -934,7 +934,7 @@ it('fetches one older context page before first paint when the cold page is tool
 
         response.resolve(latestResponse([
             makeAgentMessage({ id: 'latest', seq: 2_040, at: 2_040_000 })
-        ], { limit: INITIAL_PAGE_SIZE, epoch: 3 }))
+        ], { limit: 200, epoch: 3 }))
         await syncing
 
         expect(getMessageWindowState(id).messages.map((message) => message.id)).toEqual([
@@ -1200,7 +1200,7 @@ it('fetches one older context page before first paint when the cold page is tool
         activateMessageWindow(id)
         const reentrySync = syncTailMessages(api, id)
         await vi.waitFor(() => expect(getMessages).toHaveBeenCalledTimes(2))
-        expect(getMessages.mock.calls[1]?.[1]).toEqual({ limit: 20 })
+        expect(getMessages.mock.calls[1]?.[1]).toEqual({ limit: 200 })
         staleResponse.resolve(afterResponse([
             makeAgentMessage({ id: 'stale-page', seq: 41, at: 41_000 })
         ], {
@@ -1472,12 +1472,50 @@ it('fetches one older context page before first paint when the cold page is tool
         await syncTailMessages(createApi(getMessages), id)
 
         expect(getMessages).toHaveBeenCalledTimes(1)
-        expect(getMessages).toHaveBeenCalledWith(id, { limit: INITIAL_PAGE_SIZE })
+        expect(getMessages).toHaveBeenCalledWith(id, { limit: 200 })
         expect(getMessageWindowState(id).hasMore).toBe(true)
     })
 })
 
 describe('history view and older pagination', () => {
+    it('retains all loaded pages when returning to the bottom and receiving live output', async () => {
+        const id = sessionId('retain-loaded-history')
+        const rows = (first: number) => Array.from({ length: 200 }, (_, index) => {
+            const seq = first + index
+            return makeAgentMessage({ id: `message-${seq}`, seq, at: seq })
+        })
+        const getMessages = vi.fn().mockResolvedValueOnce(latestResponse(rows(1201), {
+            epoch: 1, hasMore: true, nextBeforeAt: 1201, nextBeforeSeq: 1201
+        }))
+        for (let first = 1001; first >= 1; first -= 200) {
+            getMessages.mockResolvedValueOnce(beforeResponse(rows(first), {
+                epoch: 1, hasMore: first > 1, nextBeforeAt: first, nextBeforeSeq: first
+            }))
+        }
+        getMessages.mockResolvedValueOnce(afterResponse([
+            makeAgentMessage({ id: 'message-1402', seq: 1402, at: 1402 })
+        ], { epoch: 1, nextAfterAt: 1402, nextAfterSeq: 1402, snapshotHeadAt: 1402, snapshotHeadSeq: 1402 }))
+        const api = createApi(getMessages)
+        await syncTailMessages(api, id)
+        setMessageViewMode(id, 'history')
+        for (let page = 0; page < 6; page++) await fetchOlderMessages(api, id)
+        expect(getMessageWindowState(id).messages).toHaveLength(1400)
+        expect(getMessageWindowState(id).hasMore).toBe(false)
+        setMessageViewMode(id, 'tail')
+        expect(getMessageWindowState(id).messages).toHaveLength(1400)
+        ingestIncomingMessages(id, [makeAgentMessage({ id: 'message-1401', seq: 1401, at: 1401 })])
+        await syncTailMessages(api, id)
+        expect(getMessages.mock.calls.at(-1)?.[1]).toMatchObject({ afterSeq: 1401, epoch: 1 })
+        setMessageViewMode(id, 'history')
+        const state = getMessageWindowState(id)
+        expect(state.messages).toHaveLength(1402)
+        expect(state.messages[0]?.id).toBe('message-1')
+        expect(state.messages.at(-1)?.id).toBe('message-1402')
+        expect(state.hasMore).toBe(false)
+        await fetchOlderMessages(api, id)
+        expect(getMessages).toHaveBeenCalledTimes(8)
+    })
+
     it('appends while reading history, then compacts at the tail', () => {
         const id = sessionId('history-unseen')
         const initial = Array.from({ length: VISIBLE_WINDOW_SIZE }, (_, index) =>
@@ -1911,7 +1949,7 @@ describe('history view and older pagination', () => {
         expect(getMessages.mock.calls[0]?.[1]).toMatchObject({ beforeSeq: 7 })
         expect(getMessageWindowState(id).messages).toHaveLength(VISIBLE_WINDOW_SIZE + 6)
 
-        // Compacting back to the tail and trimming again keeps both invariants.
+        // Returning to the tail retains explicitly loaded history and new output.
         setMessageViewMode(id, 'tail')
         ingestIncomingMessages(id, [claudeOutput('side-next', VISIBLE_WINDOW_SIZE + 7, {
             type: 'assistant',
@@ -1922,11 +1960,12 @@ describe('history view and older pagination', () => {
         })])
         const compacted = getMessageWindowState(id)
         expect(compacted.messages[0]?.id).toBe('agent-call')
-        expect(compacted.messages[1]?.seq).toBe(8)
-        expect(compacted.messages).toHaveLength(VISIBLE_WINDOW_SIZE + 1)
+        expect(compacted.messages[1]?.seq).toBe(2)
+        expect(compacted.messages).toHaveLength(VISIBLE_WINDOW_SIZE + 7)
 
         await fetchOlderMessages(createApi(getMessages), id)
-        expect(getMessages.mock.calls[1]?.[1]).toMatchObject({ beforeSeq: 8 })
+        expect(getMessages).toHaveBeenCalledTimes(1)
+        expect(compacted.hasMore).toBe(false)
     })
 })
 
@@ -2103,7 +2142,7 @@ describe('reading forward from a context window', () => {
         expect(getMessageWindowState(id).hasMoreNewer).toBe(true)
     })
 
-    it('clamps the forward cursor when older loading evicts newer rows', async () => {
+    it('retains loaded history and the context cursor through older, newer and live updates', async () => {
         const id = sessionId('context-forward-evicted')
         const target = makeAgentMessage({ id: 'target', seq: 1_000, at: 1_000_000 })
         const getMessages = vi.fn()
@@ -2123,7 +2162,8 @@ describe('reading forward from a context window', () => {
         await expect(loadMessageContext(api, id, 'target')).resolves.toBe(true)
         expect(getMessageWindowState(id).hasMoreNewer).toBe(true)
 
-        // An older page large enough to push the context rows out of the window.
+        // Loading older history must keep the context rows, even beyond the
+        // upstream rolling-window budget.
         const older = Array.from({ length: OLDER_LOAD_WINDOW_SIZE }, (_, index) => (
             makeAgentMessage({
                 id: `older-${index}`,
@@ -2140,21 +2180,46 @@ describe('reading forward from a context window', () => {
         await fetchOlderMessages(api, id)
 
         const state = getMessageWindowState(id)
-        expect(state.messages.some((message) => message.id === 'ctx-newest')).toBe(false)
+        expect(state.messages).toHaveLength(OLDER_LOAD_WINDOW_SIZE + 2)
+        expect(state.messages.some((message) => message.id === 'ctx-newest')).toBe(true)
         expect(state.hasMoreNewer).toBe(true)
 
-        // Forward loading must resume from what is retained, not from 1020.
-        getMessages.mockResolvedValueOnce(afterResponse([], {
+        const newer = Array.from({ length: 200 }, (_, index) => makeAgentMessage({
+            id: `newer-${index}`, seq: 1_021 + index, at: (1_021 + index) * 1_000
+        }))
+        getMessages.mockResolvedValueOnce(afterResponse(newer, {
             epoch: 7,
             hasMore: true,
-            nextAfterAt: 1_500_000,
-            nextAfterSeq: 1_500,
+            nextAfterAt: 1_220_000,
+            nextAfterSeq: 1_220,
             snapshotHeadAt: 2_000_000,
             snapshotHeadSeq: 2_000
         }))
         await fetchNewerMessages(api, id)
         const forwardCall = getMessages.mock.calls.at(-1)?.[1] as { afterSeq?: number }
-        expect(forwardCall?.afterSeq).toBeLessThan(1_020)
+        expect(forwardCall?.afterSeq).toBe(1_020)
+        expect(getMessageWindowState(id).messages).toHaveLength(OLDER_LOAD_WINDOW_SIZE + 202)
+        expect(getMessageWindowState(id).messages[0].id).toBe('older-0')
+
+        ingestIncomingMessages(id, [makeAgentMessage({ id: 'live-head', seq: 2_001, at: 2_001_000 })])
+        getMessages.mockResolvedValueOnce(afterResponse([], {
+            epoch: 7, hasMore: true, nextAfterAt: 1_220_000, nextAfterSeq: 1_220,
+            snapshotHeadAt: 2_001_000, snapshotHeadSeq: 2_001
+        }))
+        await fetchNewerMessages(api, id)
+        expect(getMessages.mock.calls.at(-1)?.[1]).toMatchObject({ afterSeq: 1_220 })
+        expect(getMessageWindowState(id).messages).toHaveLength(OLDER_LOAD_WINDOW_SIZE + 203)
+        expect(getMessageWindowState(id).hasMoreNewer).toBe(true)
+
+        // An explicit jump to latest leaves the historical context and
+        // reconciles the gap; it must not mistake the streamed row for it.
+        setMessageViewMode(id, 'tail')
+        getMessages.mockResolvedValueOnce(latestResponse([
+            makeAgentMessage({ id: 'live-head', seq: 2_001, at: 2_001_000 })
+        ], { epoch: 7 }))
+        await syncTailMessages(api, id)
+        expect(getMessages.mock.calls.at(-1)?.[1]).toEqual({ limit: 200 })
+        expect(getMessageWindowState(id).hasMoreNewer).toBe(false)
     })
 
     it('keeps the session head when live updates trim the history window', async () => {
@@ -2352,7 +2417,7 @@ describe('reading forward from a context window', () => {
             .toEqual({ kind: 'stopped', reason: 'exhausted' })
     })
 
-    it('seeds the forward cursor when older paging trims a search-locked window', async () => {
+    it('keeps the loaded tail reachable when older paging extends a search-locked window', async () => {
         const id = sessionId('context-forward-already-loaded')
         // A hit already inside the rendered window: loadMessageContext is
         // skipped, so there is no cursor, but the search lock is held.
@@ -2372,7 +2437,7 @@ describe('reading forward from a context window', () => {
         setMessageWindowTargetLock(id, true)
         expect(getMessageWindowState(id).hasMoreNewer).toBe(false)
 
-        // Older paging prepends enough rows to push the newer end out.
+        // Older paging exceeds the old budget without evicting the newer end.
         const getMessages = vi.fn().mockResolvedValueOnce(beforeResponse(
             Array.from({ length: 400 }, (_, i) => makeAgentMessage({
                 id: `older-${i}`, seq: i + 1, at: (i + 1) * 100
@@ -2381,8 +2446,10 @@ describe('reading forward from a context window', () => {
         ))
         await fetchOlderMessages(createApi(getMessages), id)
 
-        // The trimmed-away newer rows must stay reachable by reading forward.
-        expect(getMessageWindowState(id).hasMoreNewer).toBe(true)
+        const state = getMessageWindowState(id)
+        expect(state.messages).toHaveLength(1_100)
+        expect(state.messages.at(-1)?.id).toBe('row-699')
+        expect(state.hasMoreNewer).toBe(false)
         setMessageWindowTargetLock(id, false)
     })
 
@@ -3446,29 +3513,24 @@ describe('gap recovery', () => {
         expect(state.isSyncingTail).toBe(false)
     })
 
-    it('leaves the window reset-marked when the recovery catch-up overflows the history budget', async () => {
-        const id = sessionId('gap-recovery-overflow')
-        const cached = Array.from({ length: 600 }, (_, i) => (
+    it('retains loaded history while gap recovery catches up beyond the old window budget', async () => {
+        const id = sessionId('gap-recovery-retained-history')
+        const messages = Array.from({ length: 1_100 }, (_, i) => (
             makeUserMessage({ id: `r${1 + i}`, seq: 1 + i, invokedAt: (1 + i) * 10, createdAt: (1 + i) * 10 })
-        ))
-        const caughtUp = Array.from({ length: 200 }, (_, i) => (
-            makeUserMessage({ id: `r${601 + i}`, seq: 601 + i, invokedAt: (601 + i) * 10, createdAt: (601 + i) * 10 })
-        ))
-        const recoveryPage = Array.from({ length: 200 }, (_, i) => (
-            makeUserMessage({ id: `r${901 + i}`, seq: 901 + i, invokedAt: (901 + i) * 10, createdAt: (901 + i) * 10 })
         ))
         let latestCalls = 0
         let beforeCalls = 0
+        const afterCursors: number[] = []
         const api = createApi(async (_sessionId, query) => {
             if (query.afterAt !== undefined) {
-                // The catch-up page overflows the 600-row history budget:
-                // merging 601-800 into the held 1-600 trims the newer rows
-                // away and marks the window for a reset.
-                return afterResponse(caughtUp, {
+                const cursor = query.afterSeq ?? 0
+                afterCursors.push(cursor)
+                const end = Math.min(cursor + 200, 1_100)
+                return afterResponse(messages.slice(cursor, end), {
                     epoch: 1,
-                    hasMore: true,
-                    nextAfterAt: 8_000,
-                    nextAfterSeq: 800,
+                    hasMore: end < 1_100,
+                    nextAfterAt: end * 10,
+                    nextAfterSeq: end,
                     snapshotHeadAt: 11_000,
                     snapshotHeadSeq: 1_100
                 })
@@ -3476,7 +3538,7 @@ describe('gap recovery', () => {
             if (query.beforeAt !== undefined) {
                 beforeCalls += 1
                 const from = beforeCalls === 1 ? 201 : 1
-                return beforeResponse(cached.filter((message) => (message.seq ?? 0) >= from && (message.seq ?? 0) <= from + 199), {
+                return beforeResponse(messages.slice(from - 1, from + 199), {
                     epoch: 1,
                     hasMore: beforeCalls === 1,
                     nextBeforeAt: (from - 1) * 10,
@@ -3485,14 +3547,13 @@ describe('gap recovery', () => {
             }
             latestCalls += 1
             if (latestCalls === 1) {
-                return latestResponse(cached.filter((message) => (message.seq ?? 0) >= 401), {
-                    epoch: 1,
-                    hasMore: true,
-                    nextBeforeAt: 4_000,
-                    nextBeforeSeq: 400
+                return latestResponse(messages.slice(400, 600), {
+                    epoch: 1, hasMore: true, nextBeforeAt: 4_000, nextBeforeSeq: 400
                 })
             }
-            return latestResponse(recoveryPage, { epoch: 1, hasMore: true, nextBeforeAt: 9_010, nextBeforeSeq: 900 })
+            return latestResponse(messages.slice(900), {
+                epoch: 1, hasMore: true, nextBeforeAt: 9_000, nextBeforeSeq: 900
+            })
         })
 
         await syncTailMessages(api, id)
@@ -3500,33 +3561,20 @@ describe('gap recovery', () => {
         await fetchOlderMessages(api, id)
         await fetchOlderMessages(api, id)
         expect(getMessageWindowState(id).messages.map((message) => message.id)).toEqual(
-            cached.map((message) => message.id)
+            messages.slice(0, 600).map((message) => message.id)
         )
 
-        // The catch-up overflowed: history-mode trimming kept rows 1-600,
-        // dropped the caught-up 601-800, and marked the window for a reset.
-        // The recovery must NOT reconcile the latest page on top of that —
-        // rows 601-900 would sit between the two cursors, unreachable from
-        // either — and must not consume the recovery flags.
         await recoverWindowAfterGapResume(api, id)
 
-        const overflowed = getMessageWindowState(id)
-        expect(overflowed.messages.map((message) => message.id)).toEqual(cached.map((message) => message.id))
-        expect(overflowed.requiresLatestReset).toBe(true)
-        expect(overflowed.pendingGapRecovery).toBe(true)
-        expect(overflowed.warning).toBeNull()
-
-        // The next sync takes the reset-marked authoritative replacement and
-        // closes the hole: the window becomes the fresh latest page and older
-        // paging resumes from its bound.
-        await syncTailMessages(api, id)
-
-        const replaced = getMessageWindowState(id)
-        expect(replaced.messages.map((message) => message.id)).toEqual(recoveryPage.map((message) => message.id))
-        expect(replaced.requiresLatestReset).toBe(false)
-        expect(replaced.pendingGapRecovery).toBe(false)
-        expect(replaced.oldestSeq).toBe(901)
-        expect(replaced.warning).toBeNull()
+        const recovered = getMessageWindowState(id)
+        expect(afterCursors).toEqual([600, 800, 1_000])
+        expect(recovered.messages.map((message) => message.id)).toEqual(messages.map((message) => message.id))
+        expect(recovered.requiresLatestReset).toBe(false)
+        expect(recovered.pendingGapRecovery).toBe(false)
+        expect(recovered.oldestSeq).toBe(1)
+        expect(recovered.newestSeq).toBe(1_100)
+        expect(recovered.viewMode).toBe('history')
+        expect(recovered.warning).toBeNull()
     })
 
     it('retries the row refresh on the next ordinary sync when the context request fails', async () => {

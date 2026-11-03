@@ -77,11 +77,16 @@ export type MessageWindowState = {
 
 export const VISIBLE_WINDOW_SIZE = 400
 export const HISTORY_WINDOW_SIZE = 600
-export const INITIAL_PAGE_SIZE = 20
+// Raw records include tool calls/results that collapse into a few visible
+// blocks. Use a full page on entry instead of waiting for viewport coverage
+// to replace a sparse 20-record first paint after scroll settling.
+export const INITIAL_PAGE_SIZE = 200
 const AGENT_RUN_WINDOW_SIZE = 800
+// A new search target starts with bounded context; older paging retains all
+// explicitly loaded history instead of using this as a rolling window cap.
 export const OLDER_LOAD_WINDOW_SIZE = 800
 const PAGE_SIZE = 200
-const CACHED_REENTRY_PAGE_SIZE = 20
+const CACHED_REENTRY_PAGE_SIZE = INITIAL_PAGE_SIZE
 // ponytail: fixed budget suggested in #2045, not field-measured; tune from load timings.
 const INITIAL_CONTEXT_WAIT_MS = 500
 // Gap recovery refreshes at most this many retained non-terminal tool-call
@@ -104,6 +109,7 @@ type InternalState = MessageWindowState & {
     // cursor for the gap between the two.
     contextNewestAt: number | null
     contextNewestSeq: number | null
+    retainLoadedHistory: boolean
     requiresLatestReset: boolean
     // A gap resume asked for an authoritative latest page applied as an
     // upsert: rows the window holds are replaced by id, but already-loaded
@@ -454,6 +460,7 @@ function createState(sessionId: string): InternalState {
         contextNewestAt: null,
         contextNewestSeq: null,
         hasMoreNewer: false,
+        retainLoadedHistory: false,
         requiresLatestReset: false,
         preferLatestOnActivation: false,
         pendingGapRecovery: false,
@@ -634,6 +641,7 @@ function buildState(
         | 'contextNewestAt'
         | 'contextNewestSeq'
         | 'hasMoreNewer'
+        | 'retainLoadedHistory'
         | 'requiresLatestReset'
         | 'preferLatestOnActivation'
         | 'pendingGapRecovery'
@@ -777,6 +785,17 @@ function trimPreservingQueued(
     }
 }
 
+function retainOrTrimWindow(
+    messages: DecryptedMessage[],
+    retainLoadedHistory: boolean,
+    regularLimit: number,
+    mode: 'append' | 'prepend'
+): ReturnType<typeof trimPreservingQueued> {
+    if (!retainLoadedHistory) return trimPreservingQueued(messages, regularLimit, mode)
+    const kept = dropSupersededReasoningSnapshots(messages)
+    return { kept, dropped: [], oldest: derivePosition(kept, 'oldest') }
+}
+
 function optimisticMessage(message: DecryptedMessage): boolean {
     return Boolean(message.localId && message.id === message.localId)
 }
@@ -810,7 +829,6 @@ function mergeIntoWindow(
     incoming: DecryptedMessage[],
     options: {
         mode?: 'append' | 'prepend'
-        regularLimit?: number
         advanceTailRevision?: boolean
     } = {}
 ): InternalState {
@@ -819,10 +837,9 @@ function mergeIntoWindow(
         return previous
     }
     const mode = options.mode ?? (previous.viewMode === 'history' ? 'prepend' : 'append')
-    const regularLimit = options.regularLimit
-        ?? (previous.viewMode === 'history' ? HISTORY_WINDOW_SIZE : VISIBLE_WINDOW_SIZE)
+    const regularLimit = previous.viewMode === 'history' ? HISTORY_WINDOW_SIZE : VISIBLE_WINDOW_SIZE
     const merged = mergeMessages(previous.messages, retainedIncoming)
-    const { kept, dropped, oldest: oldestKept } = trimPreservingQueued(merged, regularLimit, mode)
+    const { kept, dropped, oldest: oldestKept } = retainOrTrimWindow(merged, previous.retainLoadedHistory, regularLimit, mode)
     let next = buildState(previous, {
         messages: kept,
         ...(options.advanceTailRevision
@@ -921,7 +938,8 @@ function applyLatestResponse(
         : previous.messages
     const authoritative = mergeMessages(preserved, retainedResponseMessages)
     const incoming = mergeMessages(authoritative, concurrentServerRows)
-    const { kept, dropped, oldest: oldestKept } = trimPreservingQueued(incoming, options.trimLimit ?? VISIBLE_WINDOW_SIZE, 'append')
+    const retainLoadedHistory = previous.retainLoadedHistory && !options.replaceServerRows
+    const { kept, dropped, oldest: oldestKept } = retainOrTrimWindow(incoming, retainLoadedHistory, options.trimLimit ?? VISIBLE_WINDOW_SIZE, 'append')
     const snapshotHead = pagePosition(response.page.snapshotHeadAt, response.page.snapshotHeadSeq)
         ?? derivePosition(response.messages, 'newest')
     const newestKept = derivePosition(kept, 'newest')
@@ -942,6 +960,7 @@ function applyLatestResponse(
                 : responseOldest ?? previousOldest)
     return buildState(previous, {
         messages: kept,
+        retainLoadedHistory,
         readThroughRevision: Math.max(previous.readThroughRevision ?? 0, response.page.readThroughRevision ?? 0,
             ...kept.map(message => message.contentRevision ?? 0)),
         hasMore: response.page.hasMore || (!options.replaceServerRows && previous.hasMore) || dropped.length > 0,
@@ -1376,6 +1395,10 @@ async function waitForTailSyncDrain(
 }
 
 function enterTailMode(previous: InternalState): InternalState {
+    // Returning to live output must not discard pages the user loaded.
+    if (previous.retainLoadedHistory && !previous.requiresLatestReset) {
+        return buildState(previous, { viewMode: 'tail' })
+    }
     const { kept, dropped, oldest: oldestKept } = trimPreservingQueued(previous.messages, VISIBLE_WINDOW_SIZE, 'append')
     const forceLatest = previous.requiresLatestReset
     const oldest = dropped.length > 0
@@ -1638,9 +1661,8 @@ export async function fetchOlderMessages(
                     warning: null
                 })
             }
-            const merged = mergeIntoWindow(previous, response.messages, {
-                mode: 'prepend',
-                regularLimit: OLDER_LOAD_WINDOW_SIZE
+            const merged = mergeIntoWindow({ ...previous, retainLoadedHistory: true }, response.messages, {
+                mode: 'prepend'
             })
             historyVersion = nextHistoryVersion
             // Cursor clamping and head preservation now happen inside
@@ -1790,6 +1812,7 @@ export async function loadMessageContext(
                 hasMore: response.page.hasMore,
                 epoch: response.page.epoch,
                 viewMode: 'history',
+                retainLoadedHistory: false,
                 oldestPositionAt: response.page.nextBeforeAt,
                 oldestPositionSeq: response.page.nextBeforeSeq,
                 newestPositionAt: response.page.snapshotHeadAt,
@@ -1898,7 +1921,7 @@ export async function fetchNewerMessages(
             const trimLimit = anchorIndex >= 0
                 ? Math.max(HISTORY_WINDOW_SIZE, merged.length - anchorIndex)
                 : HISTORY_WINDOW_SIZE
-            const { kept } = trimPreservingQueued(merged, trimLimit, 'append')
+            const { kept } = retainOrTrimWindow(merged, previous.retainLoadedHistory, trimLimit, 'append')
             added = kept.length - previous.messages.length
             // Advance from the page's own boundary rather than the merged
             // window: an SSE row appended at the live head would otherwise

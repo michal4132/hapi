@@ -22,6 +22,19 @@ beforeEach(() => { vi.useFakeTimers(); localStorage.clear(); setVisibility('visi
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); setVisibility('visible') })
 
 describe('rendered read receipt', () => {
+    it('acknowledges only the tail of a bottom-origin transcript', async () => {
+        const view = viewport()
+        view.current.style.flexDirection = 'column-reverse'
+        view.current.scrollTop = -80
+        renderHook(() => useSelectedSessionSeen('s', 3, 0, view, content))
+        await settle()
+        expect(getSessionLastSeenAt('s')).toBe(0)
+        view.current.scrollTop = 0
+        act(() => view.current.dispatchEvent(new Event('scroll')))
+        await settle()
+        expect(getSessionLastSeenAt('s')).toBe(3)
+    })
+
     it('waits for visible rendered tail and uses only its observed revision', async () => {
         setVisibility('hidden')
         const view = viewport()
@@ -54,17 +67,21 @@ describe('rendered read receipt', () => {
         expect(getSessionLastSeenAt('s')).toBe(3)
     })
 
-    it('hides output that arrives ahead of the rendered tail only while following it', async () => {
+    it.each([false, true])('hides output ahead of the rendered tail only while following it (bottom origin: %s)', async (bottomOrigin) => {
         const view = viewport(true)
+        if (bottomOrigin) {
+            view.current.style.flexDirection = 'column-reverse'
+            view.current.scrollTop = 0
+        }
         const head = { id: 's', contentRevision: 4 }
         const { rerender, unmount } = renderHook(({ revision }: { revision?: number }) => useSelectedSessionSeen('s', revision, 0, view, content), {
             initialProps: { revision: 3 as number | undefined },
         })
         expect(getUnreadSessionCount([head])).toBe(0)
-        view.current.scrollTop = 0
+        view.current.scrollTop = bottomOrigin ? -80 : 0
         act(() => view.current.dispatchEvent(new Event('scroll')))
         expect(getUnreadSessionCount([head])).toBe(1)
-        view.current.scrollTop = 100
+        view.current.scrollTop = bottomOrigin ? 0 : 100
         act(() => view.current.dispatchEvent(new Event('scroll')))
         expect(getUnreadSessionCount([head])).toBe(0)
         rerender({ revision: undefined })

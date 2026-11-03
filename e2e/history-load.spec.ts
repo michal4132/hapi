@@ -1,10 +1,10 @@
 import { expect as baseExpect, test } from '@playwright/test'
 
-// The capped-window cases render 800 real messages, including on small runners.
+// The retained-history cases render 1,000 real messages, including on small runners.
 test.setTimeout(90_000)
 const expect = baseExpect.configure({ timeout: 20_000 })
 
-test('cached re-entry keeps the cache visible while refreshing a small latest tail', async ({ page }) => {
+test('cached re-entry keeps the cache visible while refreshing the latest tail', async ({ page }) => {
     await page.goto('/e2e-fixtures/history-load-fixture.html?cachedReentry=1&holdLatest=1')
     const viewport = page.locator('.app-scroll-y')
     await expect(viewport).toBeVisible()
@@ -12,7 +12,7 @@ test('cached re-entry keeps the cache visible while refreshing a small latest ta
     await expect.poll(async () => await page.evaluate(() => ({
         latestRequests: window.__probe.requests.filter((request) => request.direction === 'latest').length,
         latestLimit: window.__probe.requests.find((request) => request.direction === 'latest')?.limit ?? null
-    }))).toEqual({ latestRequests: 1, latestLimit: 20 })
+    }))).toEqual({ latestRequests: 1, latestLimit: 200 })
 
     // The persisted snapshot must remain usable while the latest-tail request
     // is held in flight; this is the user-visible cache-first contract.
@@ -21,14 +21,14 @@ test('cached re-entry keeps the cache visible while refreshing a small latest ta
 
     await page.evaluate(() => window.__probe.releaseLatest())
     await expect(page.getByText('Fixture message 1200', { exact: true })).toBeVisible()
-    await expect(page.getByText('Fixture message 1001', { exact: true })).toHaveCount(0)
+    await expect(page.getByText('Fixture message 1001', { exact: true })).toHaveCount(1)
 
-    // The small latest page still exposes its normal older cursor; scrolling
+    // The latest page still exposes its normal older cursor; scrolling
     // to the top must load one full history page through the existing path.
     await viewport.dispatchEvent('pointerdown', { button: 0, pointerType: 'mouse' })
     await page.evaluate(() => {
         const element = document.querySelector('.app-scroll-y') as HTMLElement
-        element.scrollTop = 0
+        window.__probe.scrollToTopOffset(0)
         element.dispatchEvent(new Event('scroll'))
     })
     await viewport.dispatchEvent('pointerup', { button: 0, pointerType: 'mouse' })
@@ -46,13 +46,13 @@ test('cached re-entry resumes an upward history gesture after latest refresh com
     await expect.poll(async () => await page.evaluate(() => ({
         latestRequests: window.__probe.requests.filter((request) => request.direction === 'latest').length,
         latestLimit: window.__probe.requests.find((request) => request.direction === 'latest')?.limit ?? null
-    }))).toEqual({ latestRequests: 1, latestLimit: 20 })
+    }))).toEqual({ latestRequests: 1, latestLimit: 200 })
 
     // The user starts browsing older history before the latest refresh returns.
     await viewport.dispatchEvent('pointerdown', { button: 0, pointerType: 'mouse' })
     await page.evaluate(() => {
         const element = document.querySelector('.app-scroll-y') as HTMLElement
-        element.scrollTop = 0
+        window.__probe.scrollToTopOffset(0)
         element.dispatchEvent(new Event('scroll'))
     })
     await viewport.dispatchEvent('pointerup', { button: 0, pointerType: 'mouse' })
@@ -80,14 +80,14 @@ test('scroll-to-top loads one page per approach with correct scroll restore', as
     await page.waitForTimeout(3500)
 
     await page.evaluate(() => {
-        (document.querySelector('.app-scroll-y') as HTMLElement).scrollTop = 0
+        window.__probe.scrollToTopOffset(0)
     })
     await page.waitForTimeout(2000)
 
     const afterFirst = await page.evaluate(() => {
         const el = document.querySelector('.app-scroll-y') as HTMLElement
         return {
-            scrollTop: Math.round(el.scrollTop),
+            scrollTop: Math.round(window.__probe.getScrollTop()),
             childCount: document.querySelector('.happy-thread-messages')?.childElementCount ?? 0,
             beforeReqs: window.__probe.requests.filter((r) => r.direction === 'before').length
         }
@@ -107,7 +107,7 @@ test('scroll-to-top loads one page per approach with correct scroll restore', as
     await viewport.dispatchEvent('pointerdown', { button: 0, pointerType: 'mouse' })
     await page.evaluate(() => {
         const element = document.querySelector('.app-scroll-y') as HTMLElement
-        element.scrollTop = 0
+        window.__probe.scrollToTopOffset(0)
         element.dispatchEvent(new Event('scroll'))
     })
     await viewport.dispatchEvent('pointerup', { button: 0, pointerType: 'mouse' })
@@ -115,7 +115,7 @@ test('scroll-to-top loads one page per approach with correct scroll restore', as
     const afterSecond = await page.evaluate(() => {
         const el = document.querySelector('.app-scroll-y') as HTMLElement
         return {
-            scrollTop: Math.round(el.scrollTop),
+            scrollTop: Math.round(window.__probe.getScrollTop()),
             childCount: document.querySelector('.happy-thread-messages')?.childElementCount ?? 0,
             beforeReqs: window.__probe.requests.filter((r) => r.direction === 'before').length
         }
@@ -135,7 +135,7 @@ test('scrolling within the preload area rebases the pending anchor', async ({ pa
     await page.waitForTimeout(3500)
 
     await page.evaluate(() => {
-        (document.querySelector('.app-scroll-y') as HTMLElement).scrollTop = 0
+        window.__probe.scrollToTopOffset(0)
     })
     await expect.poll(async () => await page.evaluate(() =>
         window.__probe.requests.filter((request) => request.direction === 'before').length
@@ -143,7 +143,7 @@ test('scrolling within the preload area rebases the pending anchor', async ({ pa
 
     const latestAnchor = await page.evaluate(() => {
         const viewport = document.querySelector('.app-scroll-y') as HTMLElement
-        viewport.scrollTop = 100
+        window.__probe.scrollToTopOffset(100)
         viewport.dispatchEvent(new Event('scroll'))
         const viewportRect = viewport.getBoundingClientRect()
         const message = Array.from(
@@ -172,10 +172,9 @@ test('scrolling within the preload area rebases the pending anchor', async ({ pa
     expect(Math.abs(restoredOffset - latestAnchor.topOffset)).toBeLessThanOrEqual(2)
 })
 
-// At the 800-row history cap, applying another prepend evicts the newest 200
-// rows. If the user reverses into that side while the request is in flight,
-// invalidate the obsolete load rather than deleting their visible anchor.
-test('reversing toward newer history cancels a prepend at the row cap', async ({ page }) => {
+// Reversing toward newer history during a pending prepend must preserve
+// the visible anchor even once the old history cap has been reached.
+test('reversing toward newer history preserves the visible anchor', async ({ page }) => {
     await page.goto('/e2e-fixtures/history-load-fixture.html?slowBefore=1')
     const viewport = page.locator('.app-scroll-y')
     await expect(viewport).toBeVisible()
@@ -185,7 +184,7 @@ test('reversing toward newer history cancels a prepend at the row cap', async ({
         await viewport.dispatchEvent('pointerdown', { button: 0, pointerType: 'mouse' })
         await page.evaluate(() => {
             const element = document.querySelector('.app-scroll-y') as HTMLElement
-            element.scrollTop = 0
+            window.__probe.scrollToTopOffset(0)
             element.dispatchEvent(new Event('scroll'))
         })
         await viewport.dispatchEvent('pointerup', { button: 0, pointerType: 'mouse' })
@@ -210,7 +209,7 @@ test('reversing toward newer history cancels a prepend at the row cap', async ({
 
     const newerAnchor = await page.evaluate(() => {
         const viewport = document.querySelector('.app-scroll-y') as HTMLElement
-        viewport.scrollTop = Math.max(0, viewport.scrollHeight - viewport.clientHeight - 1000)
+        window.__probe.scrollToTopOffset(Math.max(0, viewport.scrollHeight - viewport.clientHeight - 1000))
         viewport.dispatchEvent(new Event('scroll'))
         const viewportRect = viewport.getBoundingClientRect()
         const message = Array.from(
@@ -229,7 +228,7 @@ test('reversing toward newer history cancels a prepend at the row cap', async ({
     expect(anchorSequence).toBeGreaterThan(1000)
 
     await page.evaluate(() => window.__probe.releaseBefore())
-    // The invalidated response must not apply or trim the capped window.
+    // The invalidated response must not apply or move the visible anchor.
     await page.waitForTimeout(1000)
     const afterCancelledLoad = await page.evaluate((anchorId) => {
         const viewport = document.querySelector('.app-scroll-y') as HTMLElement
@@ -250,65 +249,37 @@ test('reversing toward newer history cancels a prepend at the row cap', async ({
     expect(Math.abs(afterCancelledLoad.anchorOffset! - newerAnchor.topOffset)).toBeLessThanOrEqual(2)
 })
 
-// The store and rendered thread must publish a capped prepend atomically. With
-// throttled notification, there was a window where the store had already
-// dropped m-1001…m-1200 while the DOM still exposed those rows to scrolling.
-test('capped prepend has no post-apply stale-DOM reversal window', async ({ page }) => {
+// Loading beyond the old cap must keep both the store and the rendered thread
+// complete, so returning to newer messages does not discard older history.
+test('prepending beyond the old cap retains all loaded messages', async ({ page }) => {
     await page.goto('/e2e-fixtures/history-load-fixture.html')
     const viewport = page.locator('.app-scroll-y')
     await expect(viewport).toBeVisible()
-    await page.waitForTimeout(3500)
+    await expect(page.getByText('Fixture message 1200', { exact: true })).toBeVisible()
 
-    const approachTop = async () => {
+    for (let pageNumber = 1; pageNumber <= 4; pageNumber += 1) {
         await viewport.dispatchEvent('pointerdown', { button: 0, pointerType: 'mouse' })
         await page.evaluate(() => {
             const element = document.querySelector('.app-scroll-y') as HTMLElement
-            element.scrollTop = 0
+            window.__probe.scrollToTopOffset(0)
             element.dispatchEvent(new Event('scroll'))
         })
         await viewport.dispatchEvent('pointerup', { button: 0, pointerType: 'mouse' })
-    }
-
-    for (let pageNumber = 1; pageNumber <= 3; pageNumber += 1) {
-        await approachTop()
         await expect.poll(async () => await page.evaluate(() => ({
-            beforeReqs: window.__probe.requests.filter((request) => request.direction === 'before').length,
-            childCount: document.querySelector('.happy-thread-messages')?.childElementCount ?? 0
-        }))).toEqual({
-            beforeReqs: pageNumber,
-            childCount: 200 + pageNumber * 200
-        })
+            storeCount: window.__probe.windowState().messageCount,
+            domCount: document.querySelector('.happy-thread-messages')?.childElementCount ?? 0
+        }))).toEqual({ storeCount: 200 + pageNumber * 200, domCount: 200 + pageNumber * 200 })
     }
 
+    await expect(page.getByText('Fixture message 201', { exact: true })).toHaveCount(1)
+    await expect(page.getByText('Fixture message 1200', { exact: true })).toHaveCount(1)
     await page.evaluate(() => {
-        delete document.documentElement.dataset.historyStoreDomGap
-        const timer = window.setInterval(() => {
-            const state = window.__probe.windowState()
-            if (state.oldestSeq !== 201) {
-                return
-            }
-
-            const viewport = document.querySelector('.app-scroll-y') as HTMLElement
-            const exposesEvictedRows = Array.from(
-                viewport.querySelectorAll<HTMLElement>('.happy-thread-messages > [id]')
-            ).some((message) => Number(message.id.match(/m-(\d+)/)?.[1]) > 1000)
-            if (exposesEvictedRows) {
-                // Reproduce the dangerous input while the DOM still exposes
-                // rows that the store has already removed.
-                viewport.scrollTop = Math.max(0, viewport.scrollHeight - viewport.clientHeight - 1000)
-                viewport.dispatchEvent(new Event('scroll'))
-                document.documentElement.dataset.historyStoreDomGap = 'stale'
-            } else {
-                document.documentElement.dataset.historyStoreDomGap = 'atomic'
-            }
-            window.clearInterval(timer)
-        }, 0)
+        const viewport = document.querySelector('.app-scroll-y') as HTMLElement
+        window.__probe.scrollToTopOffset(viewport.scrollHeight)
+        viewport.dispatchEvent(new Event('scroll'))
     })
-
-    await approachTop()
-    await expect.poll(async () => await page.evaluate(() =>
-        document.documentElement.dataset.historyStoreDomGap ?? null
-    )).toBe('atomic')
+    await expect(page.getByText('Fixture message 1200', { exact: true })).toBeVisible()
+    expect(await page.evaluate(() => window.__probe.windowState().messageCount)).toBe(1_000)
 })
 
 // Regression: a normal tail synchronization invalidates any overlapping
@@ -323,7 +294,7 @@ test('ordinary tail synchronization re-arms covered history loading', async ({ p
 
     await page.evaluate(() => window.__probe.holdBefore())
     await page.evaluate(() => {
-        (document.querySelector('.app-scroll-y') as HTMLElement).scrollTop = 0
+        window.__probe.scrollToTopOffset(0)
     })
     await expect.poll(async () => await page.evaluate(() =>
         window.__probe.requests.filter((request) => request.direction === 'before').length
@@ -337,14 +308,14 @@ test('ordinary tail synchronization re-arms covered history loading', async ({ p
     await expect.poll(async () => await page.evaluate(() => ({
         beforeReqs: window.__probe.requests.filter((request) => request.direction === 'before').length,
         childCount: document.querySelector('.happy-thread-messages')?.childElementCount ?? 0,
-        scrollTop: Math.round((document.querySelector('.app-scroll-y') as HTMLElement).scrollTop)
+        scrollTop: Math.round(window.__probe.getScrollTop())
     }))).toEqual({
         beforeReqs: 2,
         childCount: 400,
         scrollTop: expect.any(Number)
     })
 
-    const restoredScrollTop = await viewport.evaluate((element) => Math.round(element.scrollTop))
+    const restoredScrollTop = await page.evaluate(() => Math.round(window.__probe.getScrollTop()))
     expect(restoredScrollTop).toBeGreaterThan(1000)
     await page.waitForTimeout(1000)
     const idleReqs = await page.evaluate(() =>
@@ -363,14 +334,14 @@ test('short pages load once per top approach without automatic chaining', async 
     await page.waitForTimeout(3500)
 
     await page.evaluate(() => {
-        (document.querySelector('.app-scroll-y') as HTMLElement).scrollTop = 0
+        window.__probe.scrollToTopOffset(0)
     })
     await page.waitForTimeout(2000)
 
     const afterFirst = await page.evaluate(() => {
         const el = document.querySelector('.app-scroll-y') as HTMLElement
         return {
-            scrollTop: Math.round(el.scrollTop),
+            scrollTop: Math.round(window.__probe.getScrollTop()),
             beforeReqs: window.__probe.requests.filter((r) => r.direction === 'before').length
         }
     })
@@ -386,13 +357,13 @@ test('short pages load once per top approach without automatic chaining', async 
     // Leave the preload area, then make a fresh approach. Exactly one more
     // page is allowed, even if that page is also too short to clear the margin.
     await page.evaluate(() => {
-        (document.querySelector('.app-scroll-y') as HTMLElement).scrollTop = 500
+        window.__probe.scrollToTopOffset(500)
     })
     await page.waitForTimeout(100)
     await viewport.dispatchEvent('pointerdown', { button: 0, pointerType: 'mouse' })
     await page.evaluate(() => {
         const element = document.querySelector('.app-scroll-y') as HTMLElement
-        element.scrollTop = 0
+        window.__probe.scrollToTopOffset(0)
         element.dispatchEvent(new Event('scroll'))
     })
     await viewport.dispatchEvent('pointerup', { button: 0, pointerType: 'mouse' })
@@ -416,7 +387,7 @@ test('a failed older-page load retries automatically while covered', async ({ pa
     await page.waitForTimeout(3500)
 
     await page.evaluate(() => {
-        (document.querySelector('.app-scroll-y') as HTMLElement).scrollTop = 0
+        window.__probe.scrollToTopOffset(0)
     })
     // First attempt fails after ~50ms; backoff retries after 1000ms.
     await page.waitForTimeout(4000)
@@ -424,7 +395,7 @@ test('a failed older-page load retries automatically while covered', async ({ pa
     const state = await page.evaluate(() => {
         const el = document.querySelector('.app-scroll-y') as HTMLElement
         return {
-            scrollTop: Math.round(el.scrollTop),
+            scrollTop: Math.round(window.__probe.getScrollTop()),
             childCount: document.querySelector('.happy-thread-messages')?.childElementCount ?? 0,
             beforeReqs: window.__probe.requests.filter((r) => r.direction === 'before').length
         }
@@ -451,7 +422,7 @@ test('wheel-up at the top loads older after automatic retries are exhausted', as
         // Keep a non-zero position inside the preload margin. Warning
         // insertion/removal may emit browser scroll-anchoring events here;
         // those events must share the active backoff run.
-        (document.querySelector('.app-scroll-y') as HTMLElement).scrollTop = 50
+        window.__probe.scrollToTopOffset(50)
     })
     // Wait for the initial attempt + 3 retries, not a rendering speed estimate.
     await expect.poll(async () => await page.evaluate(() => ({
@@ -466,16 +437,16 @@ test('wheel-up at the top loads older after automatic retries are exhausted', as
     expect(stuck.childCount).toBe(200)
 
     await page.evaluate(() => {
-        (document.querySelector('.app-scroll-y') as HTMLElement).scrollTop = 0
+        window.__probe.scrollToTopOffset(0)
     })
     await page.mouse.wheel(0, -300)
     await expect.poll(async () => await page.evaluate(() => ({
         requests: window.__probe.requests.filter((r) => r.direction === 'before').length,
         rows: document.querySelector('.happy-thread-messages')?.childElementCount,
-        restored: (document.querySelector('.app-scroll-y') as HTMLElement).scrollTop > 1000
+        restored: window.__probe.getScrollTop() > 1000
     }))).toEqual({ requests: 5, rows: 400, restored: true })
     const recovered = await page.evaluate(() => ({
-        scrollTop: Math.round((document.querySelector('.app-scroll-y') as HTMLElement).scrollTop),
+        scrollTop: Math.round(window.__probe.getScrollTop()),
         childCount: document.querySelector('.happy-thread-messages')?.childElementCount ?? 0,
         beforeReqs: window.__probe.requests.filter((r) => r.direction === 'before').length
     }))
@@ -496,7 +467,7 @@ test('a fully filtered page keeps automatic history loading paused', async ({ pa
     await page.waitForTimeout(3500)
 
     await page.evaluate(() => {
-        (document.querySelector('.app-scroll-y') as HTMLElement).scrollTop = 0
+        window.__probe.scrollToTopOffset(0)
     })
     await page.waitForTimeout(3000)
 
@@ -533,7 +504,7 @@ test('an epoch-reset stop does not auto re-arm older requests', async ({ page })
     await page.waitForTimeout(3500)
 
     await page.evaluate(() => {
-        (document.querySelector('.app-scroll-y') as HTMLElement).scrollTop = 0
+        window.__probe.scrollToTopOffset(0)
     })
     // The stop triggers a tail resync and content resize; without the paused
     // controller state each cycle would fire another older request.
@@ -550,7 +521,7 @@ test('an epoch-reset stop does not auto re-arm older requests', async ({ page })
     // downward while the sentinel remains covered is not renewed older-history
     // intent and must leave the automatic run paused.
     await page.evaluate(() => {
-        (document.querySelector('.app-scroll-y') as HTMLElement).scrollTop = 50
+        window.__probe.scrollToTopOffset(50)
     })
     await page.waitForTimeout(1000)
     const afterDownwardScroll = await page.evaluate(() =>
@@ -562,7 +533,7 @@ test('an epoch-reset stop does not auto re-arm older requests', async ({ page })
     // captured before the browser-generated scroll event, so that event is
     // classified as user intent rather than reset-driven geometry.
     await page.evaluate(() => {
-        (document.querySelector('.app-scroll-y') as HTMLElement).scrollTop = 500
+        window.__probe.scrollToTopOffset(500)
     })
     await page.waitForTimeout(100)
     await viewport.focus()
@@ -576,15 +547,15 @@ test('an epoch-reset stop does not auto re-arm older requests', async ({ page })
     // programmatic scroll events remain blocked.
     await page.waitForTimeout(1000)
     await page.evaluate(() => {
-        (document.querySelector('.app-scroll-y') as HTMLElement).scrollTop = 500
+        window.__probe.scrollToTopOffset(500)
     })
     await page.waitForTimeout(100)
     await viewport.dispatchEvent('pointerdown', { button: 0, pointerType: 'mouse' })
     await page.evaluate(() => {
         const element = document.querySelector('.app-scroll-y') as HTMLElement
-        element.scrollTop = 300
+        window.__probe.scrollToTopOffset(300)
         element.dispatchEvent(new Event('scroll'))
-        element.scrollTop = 0
+        window.__probe.scrollToTopOffset(0)
         element.dispatchEvent(new Event('scroll'))
     })
     await viewport.dispatchEvent('pointerup', { button: 0, pointerType: 'mouse' })
@@ -602,12 +573,16 @@ test('touch pull shows staged feedback and loads older on release', async ({ pag
     await page.waitForTimeout(3500)
 
     await page.evaluate(() => {
-        (document.querySelector('.app-scroll-y') as HTMLElement).scrollTop = 0
+        window.__probe.scrollToTopOffset(0)
     })
     await expect.poll(async () => await page.evaluate(() =>
         window.__probe.requests.filter((request) => request.direction === 'before').length
     )).toBe(1)
     await expect(page.getByText('Loading…', { exact: true })).toBeHidden()
+
+    // An epoch reset hides the older-page spinner while it refreshes the tail.
+    // Wait for that replacement to render before starting a new touch gesture.
+    await expect(page.getByText(`Fixture message 1001 ${'x'.repeat(400)}`, { exact: true })).toBeVisible()
 
     const dispatchTouch = async (type: 'touchstart' | 'touchmove' | 'touchend', clientY: number) => {
         await viewport.evaluate((element, eventInit) => {
@@ -658,7 +633,7 @@ test('scroll events cannot bypass backoff before an epoch-reset stop', async ({ 
 
     await page.evaluate(() => {
         const viewport = document.querySelector('.app-scroll-y') as HTMLElement
-        viewport.scrollTop = 0
+        window.__probe.scrollToTopOffset(0)
         viewport.dispatchEvent(new Event('scroll'))
     })
     await page.clock.runFor(250)
@@ -713,7 +688,7 @@ test('switching sessions keeps the viewport pinned to the latest tail across col
         const deadline = Date.now() + 2200
         while (Date.now() < deadline) {
             const metrics = await viewport.evaluate((element) => ({
-                distanceFromBottom: element.scrollHeight - element.scrollTop - element.clientHeight,
+                distanceFromBottom: element.scrollHeight - window.__probe.getScrollTop() - element.clientHeight,
                 scrollHeight: element.scrollHeight,
                 clientHeight: element.clientHeight
             }))
@@ -762,7 +737,7 @@ test('switching sessions keeps the viewport pinned to the latest tail across col
     await assertPinnedAcrossSettling('Overflow-margin message 220')
     expect(await countRequests('session-overflow-margin', 'before')).toBe(0)
 
-    // 4. Cached re-entry of session-short-tail: server latest refresh (20 rows)
+    // 4. Cached re-entry of session-short-tail: server latest refresh (200 rows)
     // replaces the cached window, triggers 1 coverage load, and stays at bottom.
     await page.getByTestId('switch-short-tail').click()
     await expect.poll(() => countRequests('session-short-tail', 'latest')).toBe(2)

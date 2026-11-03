@@ -1,3 +1,4 @@
+import { captureScrollAnchor, restoreScrollAnchor } from '@/lib/chat-scroll-position'
 import { describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { useState, type ComponentProps } from 'react'
@@ -5,7 +6,6 @@ import { I18nProvider } from '@/lib/i18n-context'
 import {
     ConversationOutlinePanel,
     anchorMessageIdFromAnchor,
-    captureScrollAnchor,
     getHistoryCoverageRetryDelay,
     getPullToLoadState,
     getScrollIntent,
@@ -13,7 +13,6 @@ import {
     isNestedScrollEvent,
     locateOutlineTargetMessage,
     prependMissingUserSnapshot,
-    restoreScrollAnchor,
     shouldLoadOlderForViewport,
     shouldCancelInitialScrollSettling,
     shouldRenderScrollToBottomButton,
@@ -292,7 +291,8 @@ describe('scroll anchor helpers', () => {
 
         expect(captureScrollAnchor(viewport)).toEqual({
             id: 'second-message',
-            topOffset: 20
+            topOffset: 20,
+            fallbacks: [{ id: 'first-message', topOffset: -40 }]
         })
 
         viewport.remove()
@@ -467,6 +467,29 @@ describe('scroll anchor helpers', () => {
         expect(restoreScrollAnchor(viewport, { id: 'anchored-message', topOffset: 30 })).toBe(true)
         expect(viewport.scrollTop).toBe(250)
 
+        viewport.remove()
+    })
+
+    it('uses a neighboring anchor when prepending regroups the first visible block', () => {
+        const viewport = document.createElement('div')
+        const messages = document.createElement('div')
+        messages.className = 'happy-thread-messages'
+        const group = document.createElement('div')
+        group.id = 'regrouped-tool'
+        const text = document.createElement('div')
+        text.id = 'retained-text'
+        messages.append(group, text)
+        viewport.append(messages)
+        document.body.append(viewport)
+        vi.spyOn(viewport, 'getBoundingClientRect').mockReturnValue(rect({ top: 100, bottom: 500 }))
+        vi.spyOn(group, 'getBoundingClientRect').mockReturnValue(rect({ top: 80, bottom: 250 }))
+        const textRect = vi.spyOn(text, 'getBoundingClientRect').mockReturnValue(rect({ top: 250, bottom: 400 }))
+        const anchor = captureScrollAnchor(viewport)!
+        group.remove()
+        viewport.scrollTop = 200
+        textRect.mockReturnValue(rect({ top: 850, bottom: 1000 }))
+        expect(restoreScrollAnchor(viewport, anchor)).toBe(true)
+        expect(viewport.scrollTop).toBe(800)
         viewport.remove()
     })
 })
