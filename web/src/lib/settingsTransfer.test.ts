@@ -34,6 +34,7 @@ const NOT_SETTINGS_KEYS = new Set([
     'hapi:ask-user-question-drafts',
     'hapi:new-session-form-draft',
     'hapi:queued-edit-recovery',
+    'hapi:queued-message-dismissals:',
     'hapi:message-window:v2:',
     // Transient UI state and filters
     'hapi.closed-projects.v1:',

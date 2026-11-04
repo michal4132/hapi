@@ -165,7 +165,8 @@ export type DecryptedMessage = ProtocolDecryptedMessage & {
     /**
      * Client-only: user force-dismissed an indeterminate queued row while the
      * hub still reported busy. Hidden from QueuedMessagesBar but retained so a
-     * later messages-consumed SSE can mark it sent in the thread.
+     * later messages-consumed SSE can mark it sent in the thread. Dismissal is
+     * persisted per device, independently of the session's cached messages.
      */
     queueDismissed?: boolean
 }

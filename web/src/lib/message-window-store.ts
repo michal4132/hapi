@@ -7,6 +7,7 @@ import { buildVisibleChatBlocks, isEligibleForToolGrouping } from '@/chat/toolGr
 import type { NormalizedMessage } from '@/chat/types'
 import type { DecryptedMessage, MessageStatus, MessagesResponse } from '@/types/api'
 import { isQueuedForInvocation, mergeMessages } from '@/lib/messages'
+import { applyQueueDismissals, forgetQueueDismissals } from '@/lib/queued-message-dismissals'
 
 export type MessageViewMode = 'tail' | 'history'
 
@@ -651,7 +652,9 @@ function buildState(
         | 'tailRevision'
     >>
 ): InternalState {
-    const messages = updates.messages ?? previous.messages
+    const messages = updates.messages
+        ? applyQueueDismissals(previous.sessionId, updates.messages)
+        : previous.messages
     const bounds = deriveSeqBounds(messages)
     return {
         ...previous,
@@ -2185,6 +2188,7 @@ export function reconcileQueuedLocalIds(
     if (candidateLocalIds.length === 0) return
     const candidates = new Set(candidateLocalIds)
     const queued = new Set(queuedLocalIds)
+    forgetQueueDismissals(sessionId, candidateLocalIds.filter(id => !queued.has(id)))
     updateState(sessionId, (previous) => {
         const messages = previous.messages.filter((message) => {
             if (!message.localId || !candidates.has(message.localId)) return true
@@ -2221,6 +2225,9 @@ export function updateMessageStatus(sessionId: string, localId: string, status: 
 export function removeOptimisticMessage(sessionId: string, localId: string): void {
     if (!localId) return
     updateState(sessionId, (previous) => {
+        forgetQueueDismissals(sessionId, [localId, ...previous.messages
+            .filter(message => message.id === localId && message.localId)
+            .map(message => message.localId!)])
         const messages = previous.messages.filter(
             (message) => message.localId !== localId && message.id !== localId
         )
@@ -2256,6 +2263,7 @@ function markUnconfirmedDelivery(sessionId: string, localIds: string[], dispatch
 
 export function markMessagesRequeued(sessionId: string, localIds: string[]): void {
     if (localIds.length === 0) return
+    forgetQueueDismissals(sessionId, localIds)
     const idSet = new Set(localIds)
     updateState(sessionId, (previous) => {
         let changed = false
@@ -2287,6 +2295,7 @@ export function markMessagesConsumed(
     steered?: boolean
 ): void {
     if (localIds.length === 0) return
+    forgetQueueDismissals(sessionId, localIds)
     const idSet = new Set(localIds)
     updateState(sessionId, (previous) => {
         let changed = false
