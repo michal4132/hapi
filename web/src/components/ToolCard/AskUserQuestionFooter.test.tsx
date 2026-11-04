@@ -181,7 +181,7 @@ describe('AskUserQuestionFooter draft persistence (hapi#1734)', () => {
                 { id: 'dev', label: 'Development' }, { id: 'main', label: 'Main branch' }
             ] }]
         }, permission: { id: 'p', status: 'approved', answers: { branch: ['dev'] } } }
-        render(<AskUserQuestionView block={{ kind: 'tool-call', id: 'q', localId: null, createdAt: 1, children: [], tool }} metadata={null} />)
+        render(<AskUserQuestionView presentation="expanded" block={{ kind: 'tool-call', id: 'q', localId: null, createdAt: 1, children: [], tool }} metadata={null} />)
         const selected = document.querySelector('div[class*="border-[var(--app-md-quote-border)]"][class*="p-[2px]"]')
         expect(selected?.textContent).toContain('Development')
         expect(selected?.textContent).not.toContain('Main branch')

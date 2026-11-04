@@ -1,3 +1,5 @@
+import type { ReactElement } from 'react'
+import { ChatCardExpansionProvider } from '@/components/AssistantChat/cardExpansion'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { ApiClient } from '@/api/client'
@@ -24,7 +26,7 @@ function goalBlock(result: unknown, state: ToolCallBlock['tool']['state'] = 'com
 }
 
 function renderGoal(result: unknown, state: ToolCallBlock['tool']['state'] = 'completed', name = 'create_goal', input?: unknown) {
-    return render(<I18nProvider><ToolCard
+    return renderWithExpansion(<I18nProvider><ToolCard
         api={{} as ApiClient} sessionId="session-1" metadata={null}
         terminalToolDisplayMode="detailed" disabled={false} onDone={() => {}} block={goalBlock(result, state, name, input)}
     /></I18nProvider>)
@@ -42,7 +44,7 @@ describe('goal cards in ToolCard', () => {
         expect(screen.getByText('0.0s')).toBeInTheDocument()
         expect(screen.queryByText('requested objective')).not.toBeInTheDocument()
         expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
-        expect(screen.queryByText('thread-1')).not.toBeInTheDocument()
+        expect(screen.getByText('thread-1')).toBeInTheDocument()
     })
 
     it('shows token budget consumption without hiding over-budget usage', () => {
@@ -101,7 +103,7 @@ describe('goal cards in ToolCard', () => {
     it('does not render a successful-looking goal payload when the tool failed', () => {
         renderGoal({ goal }, 'error')
         expect(screen.queryByText('Active')).not.toBeInTheDocument()
-        expect(screen.getByText('Result')).toBeInTheDocument()
+        expect(screen.getByLabelText('Error')).toBeInTheDocument()
     })
 
     it('keeps unknown status readable and omits absent metrics', () => {
@@ -111,20 +113,19 @@ describe('goal cards in ToolCard', () => {
         expect(screen.queryByText('0.0s')).not.toBeInTheDocument()
     })
 
-    it('shows metadata and collapsed original JSON only in the detail dialog', () => {
+    it('shows metadata and expandable original JSON inline', () => {
         renderGoal({ goal })
-        fireEvent.click(screen.getByRole('button', { expanded: false }))
-        const dialog = screen.getByRole('dialog')
-        expect(within(dialog).getByText('thread-1')).toBeInTheDocument()
-        const raw = within(dialog).getByText('Raw JSON').closest('details')!
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+        expect(screen.getByText('thread-1')).toBeInTheDocument()
+        const raw = screen.getByText('Raw JSON').closest('details')!
         expect(raw.open).toBe(false)
-        fireEvent.click(within(dialog).getByText('Raw JSON'))
-        expect(within(dialog).getByText('Raw JSON').closest('details')).toBe(raw)
+        fireEvent.click(screen.getByText('Raw JSON'))
+        expect(raw.open).toBe(true)
     })
 
-    it('keeps metadata and raw output when used by a trace result without a surface', () => {
+    it('keeps metadata and raw output when used by a trace result in trace presentation', () => {
         const ResultView = getToolResultViewComponent('get_goal')
-        render(<I18nProvider><ResultView block={goalBlock({ goal })} metadata={null} /></I18nProvider>)
+        renderWithExpansion(<I18nProvider><ResultView block={goalBlock({ goal })} metadata={null} presentation="trace" /></I18nProvider>)
         expect(screen.getByText('thread-1')).toBeInTheDocument()
         expect(screen.getByText('Raw JSON').closest('details')?.open).toBe(false)
     })
@@ -135,3 +136,7 @@ describe('goal cards in ToolCard', () => {
         expect(screen.getByText(goal.objective)).toBeInTheDocument()
     })
 })
+
+function renderWithExpansion(ui: ReactElement) {
+    return render(ui, { wrapper: ChatCardExpansionProvider })
+}

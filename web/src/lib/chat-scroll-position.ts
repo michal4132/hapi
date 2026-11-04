@@ -1,6 +1,8 @@
 export type ScrollAnchor = {
     id: string
     topOffset: number
+    /** A user-selected disclosure can anchor within a tall message row. */
+    element?: HTMLElement
     fallbacks?: Array<{ id: string; topOffset: number }>
 }
 
@@ -32,7 +34,9 @@ export function captureScrollAnchor(viewport: HTMLElement): ScrollAnchor | null 
 export function restoreScrollAnchor(viewport: HTMLElement, anchor: ScrollAnchor): boolean {
     const bounds = viewport.getBoundingClientRect()
     for (const candidate of [anchor, ...(anchor.fallbacks ?? [])]) {
-        const row = viewport.ownerDocument.getElementById(candidate.id)
+        const row = candidate === anchor && anchor.element?.isConnected
+            ? anchor.element
+            : viewport.ownerDocument.getElementById(candidate.id)
         if (!row || !viewport.contains(row)) continue
         const correction = row.getBoundingClientRect().top - bounds.top - candidate.topOffset
         if (Math.abs(correction) >= 0.5) viewport.scrollTop += correction
@@ -55,6 +59,19 @@ export class ChatScrollPosition {
         return this.current
     }
 
+    captureElement(viewport: HTMLElement, element: HTMLElement): void {
+        const snapshot = this.capture(viewport)
+        this.current = {
+            scrollTop: viewport.scrollTop,
+            anchor: {
+                id: element.id,
+                element,
+                topOffset: element.getBoundingClientRect().top - viewport.getBoundingClientRect().top,
+                fallbacks: snapshot.anchor ? [snapshot.anchor, ...(snapshot.anchor.fallbacks ?? [])] : [],
+            },
+        }
+    }
+
     reconcile(viewport: HTMLElement): void {
         const previous = this.current
         if (!previous?.anchor) {
@@ -66,6 +83,7 @@ export class ChatScrollPosition {
         const movement = viewport.scrollTop - previous.scrollTop
         const anchor: ScrollAnchor = {
             id: previous.anchor.id,
+            element: previous.anchor.element,
             topOffset: previous.anchor.topOffset - movement,
             fallbacks: previous.anchor.fallbacks?.map(candidate => ({
                 id: candidate.id,

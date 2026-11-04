@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { PropsWithChildren, ReactNode } from 'react'
+import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { I18nProvider } from '@/lib/i18n-context'
 
@@ -917,6 +918,45 @@ describe('width reflow inside a long message', () => {
         })
 
         expect(second.getBoundingClientRect().top - viewport.getBoundingClientRect().top).toBe(-50)
+    })
+})
+
+describe('tool disclosure scroll restoration', () => {
+    it.each([0, -50])('restores equal-height sibling switches without a resize (user scroll: %s)', userMovement => {
+        function Cards() {
+            const [open, setOpen] = useState('first')
+            return <div id="tool-row">
+                {['first', 'second'].map(id => <div key={id} data-tool-card>
+                    <button id={`toggle-${id}`} aria-expanded={open === id} onClick={() => setOpen(id)}>{id}</button>
+                    {open === id ? <div style={{ height: 200 }}>{id} output</div> : null}
+                </div>)}
+            </div>
+        }
+        searchTargetTestState.renderMessages = () => <Cards />
+        const { container, viewport } = renderThread()
+        act(() => { vi.advanceTimersByTime(1800) })
+        viewport.scrollTop = -500
+        const second = container.querySelector<HTMLButtonElement>('#toggle-second')!
+        let lateGrowth = 0
+        vi.spyOn(viewport, 'getBoundingClientRect').mockReturnValue({ top: 0, bottom: 530, height: 530 } as DOMRect)
+        vi.spyOn(second, 'getBoundingClientRect').mockImplementation(() => {
+            const position = (second.getAttribute('aria-expanded') === 'true' ? -600 : -400) - lateGrowth
+            return { top: position - viewport.scrollTop, bottom: position - viewport.scrollTop + 40, height: 40 } as DOMRect
+        })
+        const before = second.getBoundingClientRect().top
+        fireEvent.click(second)
+        expect(second).toHaveAttribute('aria-expanded', 'true')
+        viewport.scrollTop += userMovement
+        // No ResizeObserver notification: both bodies have the same height.
+        act(() => { vi.advanceTimersByTime(16) })
+        expect(second.getBoundingClientRect().top).toBe(before - userMovement)
+        expect(viewport.scrollTop).toBe(-700 + userMovement)
+        if (userMovement === 0) {
+            // The resize observer still owns later streamed-content changes.
+            lateGrowth = 50
+            resize(container.querySelector('.chat-scroll-content')!)
+            expect(second.getBoundingClientRect().top).toBe(before)
+        }
     })
 })
 

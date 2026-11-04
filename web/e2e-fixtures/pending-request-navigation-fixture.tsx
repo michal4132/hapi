@@ -11,6 +11,7 @@ import { ToastProvider } from '../src/lib/toast-context'
 import { StatusBar } from '../src/components/AssistantChat/StatusBar'
 import { SessionList } from '../src/components/SessionList'
 import { ToolCard } from '../src/components/ToolCard/ToolCard'
+import { ChatCardExpansionProvider } from '../src/components/AssistantChat/cardExpansion'
 
 const createdAt = Date.now() - 10_000
 const requests: NonNullable<AgentState['requests']> = {
@@ -185,7 +186,7 @@ function Preview() {
 createRoot(document.getElementById('root')!).render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
         <ToastProvider>
-            <I18nProvider><Preview /></I18nProvider>
+            <I18nProvider><ChatCardExpansionProvider><Preview /></ChatCardExpansionProvider></I18nProvider>
         </ToastProvider>
     </QueryClientProvider>
 )

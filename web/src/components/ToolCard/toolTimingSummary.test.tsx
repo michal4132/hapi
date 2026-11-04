@@ -1,3 +1,4 @@
+import { ChatCardExpansionProvider } from '@/components/AssistantChat/cardExpansion'
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import type { ApiClient } from '@/api/client'
@@ -84,7 +85,7 @@ describe('ToolCard collapsed header timing placement', () => {
     it('sits in the status row next to the icons instead of taking a header row', () => {
         render(
             <I18nProvider>
-                <ToolCard
+                <ChatCardExpansionProvider><ToolCard
                     api={{} as ApiClient}
                     sessionId="session-1"
                     metadata={null}
@@ -92,13 +93,13 @@ describe('ToolCard collapsed header timing placement', () => {
                     disabled={false}
                     onDone={() => {}}
                     block={makeBlock()}
-                />
+                /></ChatCardExpansionProvider>
             </I18nProvider>
         )
 
         const duration = screen.getByText('2.5s')
         expect(duration.parentElement).toHaveClass('items-center')
-        expect(duration.parentElement).toHaveClass('shrink-0')
+        expect(duration).toHaveClass('shrink-0')
         expect(duration.parentElement!.querySelector('svg')).not.toBeNull()
     })
 })

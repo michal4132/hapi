@@ -1,4 +1,6 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import type { ReactElement } from 'react'
+import { ChatCardExpansionProvider } from '@/components/AssistantChat/cardExpansion'
+import { render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import type { ApiClient } from '@/api/client'
 import type { ToolCallBlock } from '@/chat/types'
@@ -28,7 +30,7 @@ function renderDetailedBash(command: string, state: 'pending' | 'completed' = 'c
         children: [],
     }
 
-    render(
+    const view = renderWithExpansion(
         <I18nProvider>
             <ToolCard
                 api={{} as ApiClient}
@@ -42,46 +44,27 @@ function renderDetailedBash(command: string, state: 'pending' | 'completed' = 'c
         </I18nProvider>
     )
 
-    return screen.getByText('Input').parentElement?.parentElement
+    return view.container.querySelector('button')!
 }
 
-describe('ToolCard spacing', () => {
-    it('exposes the correlated tool-call anchor for pending navigation', () => {
-        renderDetailedBash('pwd')
-        expect(document.querySelector('[data-hapi-source-message-id="tool-call:tool-1"]')).not.toBeNull()
-    })
-    it('matches the dialog gap when the timing header has a subtitle', () => {
-        const inlineBody = renderDetailedBash('echo hello && pwd')
-
-        expect(inlineBody).toHaveClass('mt-1')
-        expect(inlineBody).toHaveClass('gap-4')
-        expect(inlineBody).not.toHaveClass('mt-3')
-        expect(inlineBody).not.toHaveClass('gap-3')
+describe('ToolCard inline presentation', () => {
+    it('shows the command once and output without redundant section headings', () => {
+        const header = renderDetailedBash('echo hello && pwd')
+        expect(header).toHaveAttribute('aria-expanded', 'true')
+        expect(screen.getByText('echo hello && pwd', { selector: 'pre' })).toBeVisible()
+        expect(screen.getByText('Input')).not.toBeVisible()
+        expect(screen.queryByText('Result')).not.toBeInTheDocument()
+        expect(screen.getByText('Started')).not.toBeVisible()
+        expect(screen.getAllByText('ok').length).toBeGreaterThan(0)
     })
 
-    it('matches the dialog gap when the timing header has no subtitle', () => {
-        const inlineBody = renderDetailedBash('pwd')
-
-        expect(inlineBody).toHaveClass('mt-0')
-        expect(inlineBody).not.toHaveClass('mt-3')
-    })
-
-    it('keeps the original body spacing when pending tools have no timing summary', () => {
-        const inlineBody = renderDetailedBash('pwd', 'pending')
-
-        expect(inlineBody).toHaveClass('mt-3')
+    it('keeps pending commands discoverable before output exists', () => {
+        const header = renderDetailedBash('pwd', 'pending')
+        expect(header).toHaveAttribute('aria-expanded', 'true')
+        expect(screen.getByText('pwd', { selector: 'pre' })).toBeVisible()
     })
 })
 
-describe('ToolCard detail dialog', () => {
-    it('keeps the tool detail title left-aligned on mobile', () => {
-        renderDetailedBash('pwd')
-
-        fireEvent.click(screen.getByRole('button', { expanded: false }))
-
-        const dialog = screen.getByRole('dialog')
-        const title = within(dialog).getByRole('heading')
-        expect(title.parentElement).toHaveClass('text-left')
-        expect(within(dialog).getByRole('button', { name: 'Close' })).toHaveClass('top-2')
-    })
-})
+function renderWithExpansion(ui: ReactElement) {
+    return render(ui, { wrapper: ChatCardExpansionProvider })
+}

@@ -1,3 +1,5 @@
+import { extractCodexBashDisplay, extractTextFromResult, parseCodexBashOutput, terminalOutput } from '../toolResultData'
+import { ChatCardDetails } from '@/components/AssistantChat/cardExpansion'
 import type { ToolViewComponent, ToolViewProps } from '@/components/ToolCard/views/_all'
 import type { ToolCallBlock } from '@/chat/types'
 import type { ReactNode } from 'react'
@@ -21,124 +23,6 @@ import {
     parseCodexSpawnAgentResult,
     parseCodexWaitAgentResult
 } from '@/components/ToolCard/codexAgents'
-
-function parseToolUseError(message: string): { isToolUseError: boolean; errorMessage: string | null } {
-    const regex = /<tool_use_error>(.*?)<\/tool_use_error>/s
-    const match = message.match(regex)
-
-    if (match) {
-        return {
-            isToolUseError: true,
-            errorMessage: typeof match[1] === 'string' ? match[1].trim() : ''
-        }
-    }
-
-    return { isToolUseError: false, errorMessage: null }
-}
-
-function extractTextFromContentBlock(block: unknown): string | null {
-    if (typeof block === 'string') return block
-    if (!isObject(block)) return null
-    if (block.type === 'text' && typeof block.text === 'string') return block.text
-    if (typeof block.text === 'string') return block.text
-    return null
-}
-
-export function extractTextFromResult(result: unknown, depth: number = 0): string | null {
-    if (depth > 2) return null
-    if (result === null || result === undefined) return null
-    if (typeof result === 'string') {
-        const toolUseError = parseToolUseError(result)
-        return toolUseError.isToolUseError ? (toolUseError.errorMessage ?? '') : result
-    }
-
-    if (Array.isArray(result)) {
-        const parts = result
-            .map(extractTextFromContentBlock)
-            .filter((part): part is string => typeof part === 'string' && part.length > 0)
-        return parts.length > 0 ? parts.join('\n') : null
-    }
-
-    if (!isObject(result)) return null
-
-    if (typeof result.content === 'string') return result.content
-    if (typeof result.text === 'string') return result.text
-    if (typeof result.output === 'string') return result.output
-    if (typeof result.error === 'string') return result.error
-    if (typeof result.message === 'string') return result.message
-
-    const contentArray = Array.isArray(result.content) ? result.content : null
-    if (contentArray) {
-        const parts = contentArray
-            .map(extractTextFromContentBlock)
-            .filter((part): part is string => typeof part === 'string' && part.length > 0)
-        return parts.length > 0 ? parts.join('\n') : null
-    }
-
-    const nestedOutput = isObject(result.output) ? result.output : null
-    if (nestedOutput) {
-        if (typeof nestedOutput.content === 'string') return nestedOutput.content
-        if (typeof nestedOutput.text === 'string') return nestedOutput.text
-    }
-
-    const nestedError = isObject(result.error) ? result.error : null
-    if (nestedError) {
-        if (typeof nestedError.message === 'string') return nestedError.message
-        if (typeof nestedError.error === 'string') return nestedError.error
-    }
-
-    const nestedResult = isObject(result.result) ? result.result : null
-    if (nestedResult) {
-        const nestedText = extractTextFromResult(nestedResult, depth + 1)
-        if (nestedText) return nestedText
-    }
-
-    const nestedData = isObject(result.data) ? result.data : null
-    if (nestedData) {
-        const nestedText = extractTextFromResult(nestedData, depth + 1)
-        if (nestedText) return nestedText
-    }
-
-    return null
-}
-
-interface CodexBashOutput {
-    exitCode: number | null
-    wallTime: string | null
-    output: string
-}
-
-export function extractCodexBashDisplay(result: unknown): { stdout: string | null; stderr: string | null; exitCode: number | null; status: string | null } | null {
-    if (!isObject(result)) return null
-    const stdout = typeof result.stdout === 'string'
-        ? result.stdout
-        : typeof result.output === 'string'
-            ? result.output
-            : null
-    const stderr = typeof result.stderr === 'string' ? result.stderr : null
-    const exitCode = typeof result.exit_code === 'number'
-        ? result.exit_code
-        : typeof result.exitCode === 'number'
-            ? result.exitCode
-            : null
-    const status = typeof result.status === 'string' ? result.status : null
-    if (stdout === null && stderr === null && exitCode === null && status === null) return null
-    return { stdout, stderr, exitCode, status }
-}
-
-function parseCodexBashOutput(text: string): CodexBashOutput | null {
-    const exitMatch = text.match(/^Exit code:\s*(\d+)/m)
-    const wallMatch = text.match(/^Wall time:\s*(.+)$/m)
-    const outputMatch = text.match(/^Output:\n([\s\S]*)$/m)
-
-    if (!exitMatch && !wallMatch && !outputMatch) return null
-
-    return {
-        exitCode: exitMatch ? parseInt(exitMatch[1], 10) : null,
-        wallTime: wallMatch ? wallMatch[1].trim() : null,
-        output: outputMatch ? outputMatch[1] : text
-    }
-}
 
 export function getMutationResultRenderMode(text: string, state: string): { mode: 'code' | 'auto'; language?: string } {
     const isMultiline = text.split('\n').length > 3
@@ -248,72 +132,64 @@ function inferCodeLanguage(path: string | null, text: string): string | null {
     return inferCodeLanguageFromPath(path) ?? looksLikeCodeContent(text)
 }
 
-function resultCodeBlockProps(surface: ToolViewProps['surface'], collapseLongContent?: boolean) {
-    // The inline surface renders inside ToolCard's role="button" preview,
-    // so the wrap toggle's <button> would nest inside an interactive
-    // ancestor (invalid HTML / hydration violation). Suppress it here; the
-    // dialog surface (button-free) keeps the toggle.
-    return surface === 'dialog'
-        ? { collapseLongContent: false, size: 'comfortable' as const, scrollY: true }
-        : { collapseLongContent, showWrapToggle: false }
+function resultCodeBlockProps(presentation: ToolViewProps['presentation']) {
+    // Expanded card bodies use the full-detail styling; trace rows stay compact.
+    return presentation === 'expanded'
+        ? { size: 'comfortable' as const, scrollY: true }
+        : { showWrapToggle: false }
+}
+
+function terminalResultCodeBlockProps(presentation: ToolViewProps['presentation']) {
+    return presentation === 'expanded'
+        ? { size: 'comfortable' as const, defaultWrap: true, showLineNumbers: false, scrollY: false }
+        : { ...resultCodeBlockProps(presentation), defaultWrap: true, showLineNumbers: false }
 }
 
 function renderResultBody(
     content: ReactNode,
-    surface: ToolViewProps['surface'],
-    opts: { forceQuote?: boolean } = {}
+    presentation: ToolViewProps['presentation']
 ) {
-    if (surface !== 'dialog' && !opts.forceQuote) return content
+    if (presentation !== 'expanded') return content
 
     return (
-        <div className="tool-result-quote rounded-r-2xl border-l-[3px] border-[var(--app-md-quote-border)] bg-[var(--app-md-quote-bg)] px-4 py-3 text-sm leading-6 text-[var(--app-md-quote-fg)]">
+        <div className="tool-result-quote rounded-lg bg-[var(--app-md-quote-bg)] px-3 py-2 text-sm leading-6 text-[var(--app-md-quote-fg)]">
             {content}
         </div>
     )
 }
 
-function renderPlainTextQuote(text: string, surface: ToolViewProps['surface']) {
-    return renderResultBody(
-        <div className="whitespace-pre-wrap break-words">
-            {text}
-        </div>,
-        surface,
-        { forceQuote: true }
-    )
-}
-
-function renderMarkdown(text: string, surface: ToolViewProps['surface']) {
+function renderMarkdown(text: string, presentation: ToolViewProps['presentation']) {
     return (
         <MarkdownRenderer
             content={text}
-            className={surface === 'dialog' ? 'text-[var(--app-md-quote-fg)]' : undefined}
+            className={presentation === 'expanded' ? 'text-[var(--app-md-quote-fg)]' : undefined}
         />
     )
 }
 
-function renderText(text: string, opts: { mode: 'markdown' | 'code' | 'auto'; language?: string; collapseLongContent?: boolean; surface?: ToolViewProps['surface'] } = { mode: 'auto' }) {
+function renderText(text: string, opts: { mode: 'markdown' | 'code' | 'auto'; language?: string; presentation: ToolViewProps['presentation'] }) {
     if (opts.mode === 'code') {
-        return <CodeBlock code={text} language={opts.language ?? 'text'} {...resultCodeBlockProps(opts.surface, opts.collapseLongContent)} />
+        return <CodeBlock code={text} language={opts.language ?? 'text'} {...resultCodeBlockProps(opts.presentation)} />
     }
 
     const standaloneCodeBlock = parseStandaloneMarkdownCodeBlock(text)
 
     if (opts.mode === 'markdown') {
-        const markdown = renderMarkdown(text, opts.surface)
+        const markdown = renderMarkdown(text, opts.presentation)
         return standaloneCodeBlock
-            ? <CodeBlock code={standaloneCodeBlock.code} language={standaloneCodeBlock.language} {...resultCodeBlockProps(opts.surface, opts.collapseLongContent)} />
-            : renderResultBody(markdown, opts.surface)
+            ? <CodeBlock code={standaloneCodeBlock.code} language={standaloneCodeBlock.language} {...resultCodeBlockProps(opts.presentation)} />
+            : renderResultBody(markdown, opts.presentation)
     }
 
     if (looksLikeHtml(text) || looksLikeJson(text)) {
-        return <CodeBlock code={text} language={looksLikeJson(text) ? 'json' : 'html'} {...resultCodeBlockProps(opts.surface, opts.collapseLongContent)} />
+        return <CodeBlock code={text} language={looksLikeJson(text) ? 'json' : 'html'} {...resultCodeBlockProps(opts.presentation)} />
     }
 
     if (standaloneCodeBlock) {
-        return <CodeBlock code={standaloneCodeBlock.code} language={standaloneCodeBlock.language} {...resultCodeBlockProps(opts.surface, opts.collapseLongContent)} />
+        return <CodeBlock code={standaloneCodeBlock.code} language={standaloneCodeBlock.language} {...resultCodeBlockProps(opts.presentation)} />
     }
 
-    return renderResultBody(renderMarkdown(text, opts.surface), opts.surface)
+    return renderResultBody(renderMarkdown(text, opts.presentation), opts.presentation)
 }
 
 function placeholderForState(block: ToolViewProps['block']): string {
@@ -329,41 +205,17 @@ function placeholderForState(block: ToolViewProps['block']): string {
     return '(no output)'
 }
 
-function RawJsonDevOnly(props: { value: unknown; surface?: ToolViewProps['surface'] }) {
+function RawJsonDevOnly(props: { value: unknown; presentation: ToolViewProps['presentation'] }) {
     if (!import.meta.env.DEV) return null
     if (props.value === null || props.value === undefined) return null
 
     return (
-        <details className="mt-3">
-            <summary className="cursor-pointer text-xs font-medium text-[var(--app-hint)]">
-                Raw JSON
-            </summary>
+        <ChatCardDetails title="Raw JSON" className="mt-3" summaryClassName="cursor-pointer text-xs font-medium text-[var(--app-hint)]">
             <div className="mt-2">
-                <CodeBlock code={safeStringify(props.value)} language="json" title="Raw JSON" {...resultCodeBlockProps(props.surface, false)} />
+                <CodeBlock code={safeStringify(props.value)} language="json" title="Raw JSON" {...resultCodeBlockProps(props.presentation)} />
             </div>
-        </details>
+        </ChatCardDetails>
     )
-}
-
-function extractStdoutStderr(result: unknown): { stdout: string | null; stderr: string | null } | null {
-    if (!isObject(result)) return null
-
-    const stdout = typeof result.stdout === 'string' ? result.stdout : null
-    const stderr = typeof result.stderr === 'string' ? result.stderr : null
-    if (stdout !== null || stderr !== null) {
-        return { stdout, stderr }
-    }
-
-    const nested = isObject(result.output) ? result.output : null
-    if (nested) {
-        const nestedStdout = typeof nested.stdout === 'string' ? nested.stdout : null
-        const nestedStderr = typeof nested.stderr === 'string' ? nested.stderr : null
-        if (nestedStdout !== null || nestedStderr !== null) {
-            return { stdout: nestedStdout, stderr: nestedStderr }
-        }
-    }
-
-    return null
 }
 
 function extractReadFileContent(result: unknown): { filePath: string | null; content: string } | null {
@@ -450,7 +302,7 @@ export function unwrapOpencodeReadOutput(text: string): { path: string | null; b
     }
 }
 
-function renderReadTextResult(text: string, path: string | null, surface: ToolViewProps['surface'], parseNumberedLines: boolean) {
+function renderReadTextResult(text: string, path: string | null, presentation: ToolViewProps['presentation'], parseNumberedLines: boolean) {
     // A file read is line-oriented content: render it in a code block (monospace
     // + line-number gutter) even when the extension is unknown (.txt, .log, agy
     // step output …), so it reads as clean numbered lines instead of a
@@ -464,7 +316,7 @@ function renderReadTextResult(text: string, path: string | null, surface: ToolVi
             language={language}
             title="File content"
             startLineNumber={numbered?.startLine}
-            {...resultCodeBlockProps(surface, surface === 'inline')}
+            {...resultCodeBlockProps(presentation)}
         />
     )
 }
@@ -506,84 +358,35 @@ const AskUserQuestionResultView: ToolViewComponent = (props: ToolViewProps) => {
     return <MarkdownResultView {...props} />
 }
 
-const BashResultView: ToolViewComponent = (props: ToolViewProps) => {
+// Top-level commands use TerminalContent; child trace rows keep compact code blocks.
+const TerminalResultView: ToolViewComponent = (props: ToolViewProps) => {
     const result = props.block.tool.result
-
     if (result === undefined || result === null) {
         return <ResultStatusPill text={placeholderForState(props.block)} />
     }
 
-    if (typeof result === 'string') {
-        const toolUseError = parseToolUseError(result)
-        const display = toolUseError.isToolUseError ? (toolUseError.errorMessage ?? '') : result
-        return (
-            <>
-                <CodeBlock code={display} language="text" {...resultCodeBlockProps(props.surface, props.surface === 'inline')} />
-                <RawJsonDevOnly value={result} surface={props.surface} />
-            </>
-        )
+    // Legacy Codex file reads retain their language and numbered-file formatting.
+    if (props.block.tool.name === 'CodexBash'
+        && isReadFileToolCall(props.block.tool.name, props.block.tool.input)
+        && !extractCodexBashDisplay(result)) {
+        return <GenericResultView {...props} />
     }
 
-    const stdio = extractStdoutStderr(result)
-    if (stdio) {
-        return (
-            <>
-                <div className="flex flex-col gap-2">
-                    {stdio.stdout ? <CodeBlock code={stdio.stdout} language="text" title="stdout" {...resultCodeBlockProps(props.surface, props.surface === 'inline')} /> : null}
-                    {stdio.stderr ? <CodeBlock code={stdio.stderr} language="text" title="stderr" {...resultCodeBlockProps(props.surface, props.surface === 'inline')} /> : null}
-                </div>
-                <RawJsonDevOnly value={result} surface={props.surface} />
-            </>
-        )
-    }
-
-    const text = extractTextFromResult(result)
-    if (text) {
-        return (
-            <>
-                {renderText(text, { mode: 'code', language: 'text', collapseLongContent: props.surface === 'inline', surface: props.surface })}
-                <RawJsonDevOnly value={result} surface={props.surface} />
-            </>
-        )
-    }
-
+    const { streams, exitCode } = terminalOutput(result)
+    const done = exitCode === 0 || (isObject(result) && result.status === 'completed')
     return (
         <>
-            <ResultStatusPill text="(no output)" />
-            <RawJsonDevOnly value={result} surface={props.surface} />
+            <div className="flex flex-col gap-2">
+                {exitCode !== null && exitCode !== 0 ? <ResultMetaPill>exit {exitCode}</ResultMetaPill> : null}
+                {streams.map(stream => (
+                    <CodeBlock key={stream.name} code={stream.text} language="text" title={stream.name}
+                        {...terminalResultCodeBlockProps(props.presentation)} />
+                ))}
+                {streams.length === 0 ? <ResultStatusPill text={done ? 'Done' : '(no output)'} /> : null}
+            </div>
+            <RawJsonDevOnly value={result} presentation={props.presentation} />
         </>
     )
-}
-
-const CodexBashResultView: ToolViewComponent = (props: ToolViewProps) => {
-    const result = props.block.tool.result
-
-    if (result === undefined || result === null) {
-        return <ResultStatusPill text={placeholderForState(props.block)} />
-    }
-
-    const display = extractCodexBashDisplay(result)
-    if (display) {
-        const stdout = display.stdout?.trimEnd() ?? ''
-        const stderr = display.stderr?.trimEnd() ?? ''
-        return (
-            <>
-                <div className="flex flex-col gap-2">
-                    <ResultMetaPill>
-                        {display.exitCode !== null ? `exit ${display.exitCode}` : display.status ?? 'completed'}
-                    </ResultMetaPill>
-                    {stdout ? <CodeBlock code={stdout} language="text" title="stdout" {...resultCodeBlockProps(props.surface, props.surface === 'inline')} /> : null}
-                    {stderr ? <CodeBlock code={stderr} language="text" title="stderr" {...resultCodeBlockProps(props.surface, props.surface === 'inline')} /> : null}
-                    {!stdout && !stderr ? (
-                        <ResultStatusPill text={display.exitCode === 0 || display.status === 'completed' ? 'Done' : '(no output)'} />
-                    ) : null}
-                </div>
-                <RawJsonDevOnly value={result} surface={props.surface} />
-            </>
-        )
-    }
-
-    return <GenericResultView {...props} />
 }
 
 const MarkdownResultView: ToolViewComponent = (props: ToolViewProps) => {
@@ -597,8 +400,8 @@ const MarkdownResultView: ToolViewComponent = (props: ToolViewProps) => {
     if (text) {
         return (
             <>
-                {renderText(text, { mode: 'auto', collapseLongContent: props.surface === 'inline', surface: props.surface })}
-                <RawJsonDevOnly value={result} surface={props.surface} />
+                {renderText(text, { mode: 'auto', presentation: props.presentation })}
+                <RawJsonDevOnly value={result} presentation={props.presentation} />
             </>
         )
     }
@@ -606,7 +409,7 @@ const MarkdownResultView: ToolViewComponent = (props: ToolViewProps) => {
     return (
         <>
             <ResultStatusPill text="(no output)" />
-            <RawJsonDevOnly value={result} surface={props.surface} />
+            <RawJsonDevOnly value={result} presentation={props.presentation} />
         </>
     )
 }
@@ -623,7 +426,7 @@ const LineListResultView: ToolViewComponent = (props: ToolViewProps) => {
         return (
             <>
                 <ResultStatusPill text="(no output)" />
-                <RawJsonDevOnly value={result} surface={props.surface} />
+                <RawJsonDevOnly value={result} presentation={props.presentation} />
             </>
         )
     }
@@ -631,8 +434,8 @@ const LineListResultView: ToolViewComponent = (props: ToolViewProps) => {
     if (isProbablyMarkdownList(text)) {
         return (
             <>
-                {renderResultBody(renderMarkdown(text, props.surface), props.surface)}
-                <RawJsonDevOnly value={result} surface={props.surface} />
+                {renderResultBody(renderMarkdown(text, props.presentation), props.presentation)}
+                <RawJsonDevOnly value={result} presentation={props.presentation} />
             </>
         )
     }
@@ -642,7 +445,7 @@ const LineListResultView: ToolViewComponent = (props: ToolViewProps) => {
         return (
             <>
                 <ResultStatusPill text="(no output)" />
-                <RawJsonDevOnly value={result} surface={props.surface} />
+                <RawJsonDevOnly value={result} presentation={props.presentation} />
             </>
         )
     }
@@ -652,14 +455,14 @@ const LineListResultView: ToolViewComponent = (props: ToolViewProps) => {
             {renderResultBody(
                 <div className="flex flex-col gap-1">
                     {lines.map((line) => (
-                        <div key={line} className={props.surface === 'dialog' ? 'text-sm font-mono text-[var(--app-md-quote-fg)] break-all' : 'text-sm font-mono text-[var(--app-fg)] break-all'}>
+                        <div key={line} className={props.presentation === 'expanded' ? 'text-sm font-mono text-[var(--app-md-quote-fg)] break-all' : 'text-sm font-mono text-[var(--app-fg)] break-all'}>
                             {line}
                         </div>
                     ))}
                 </div>,
-                props.surface
+                props.presentation
             )}
-            <RawJsonDevOnly value={result} surface={props.surface} />
+            <RawJsonDevOnly value={result} presentation={props.presentation} />
         </>
     )
 }
@@ -681,8 +484,8 @@ const ReadResultView: ToolViewComponent = (props: ToolViewProps) => {
                         {basename(path)}
                     </div>
                 ) : null}
-                {renderReadTextResult(file.content, path, props.surface, props.block.tool.nativeKind === 'agy-numbered-read')}
-                <RawJsonDevOnly value={result} surface={props.surface} />
+                {renderReadTextResult(file.content, path, props.presentation, props.block.tool.nativeKind === 'agy-numbered-read')}
+                <RawJsonDevOnly value={result} presentation={props.presentation} />
             </>
         )
     }
@@ -694,8 +497,8 @@ const ReadResultView: ToolViewComponent = (props: ToolViewProps) => {
         const displayPath = path ? resolveDisplayPath(path, props.metadata) : null
         return (
             <>
-                {renderReadTextResult(unwrapped.body, displayPath, props.surface, unwrapped.isOpencodeRead || props.block.tool.nativeKind === 'agy-numbered-read')}
-                <RawJsonDevOnly value={result} surface={props.surface} />
+                {renderReadTextResult(unwrapped.body, displayPath, props.presentation, unwrapped.isOpencodeRead || props.block.tool.nativeKind === 'agy-numbered-read')}
+                <RawJsonDevOnly value={result} presentation={props.presentation} />
             </>
         )
     }
@@ -703,7 +506,7 @@ const ReadResultView: ToolViewComponent = (props: ToolViewProps) => {
     return (
         <>
             <ResultStatusPill text="(no output)" />
-            <RawJsonDevOnly value={result} surface={props.surface} />
+            <RawJsonDevOnly value={result} presentation={props.presentation} />
         </>
     )
 }
@@ -725,9 +528,9 @@ const MutationResultView: ToolViewComponent = (props: ToolViewProps) => {
         return (
             <>
                 <div className={`text-sm ${className}`}>
-                    {renderText(text, { mode, language, collapseLongContent: props.surface === 'inline', surface: props.surface })}
+                    {renderText(text, { mode, language, presentation: props.presentation })}
                 </div>
-                <RawJsonDevOnly value={result} surface={props.surface} />
+                <RawJsonDevOnly value={result} presentation={props.presentation} />
             </>
         )
     }
@@ -735,7 +538,7 @@ const MutationResultView: ToolViewComponent = (props: ToolViewProps) => {
     return (
         <>
             <ResultStatusPill text={state === 'completed' ? 'Done' : '(no output)'} />
-            <RawJsonDevOnly value={result} surface={props.surface} />
+            <RawJsonDevOnly value={result} presentation={props.presentation} />
         </>
     )
 }
@@ -746,22 +549,25 @@ const CodexPatchResultView: ToolViewComponent = (props: ToolViewProps) => {
     if (text) {
         return (
             <>
-                {renderText(text, { mode: 'auto', collapseLongContent: props.surface === 'inline', surface: props.surface })}
-                <RawJsonDevOnly value={result} surface={props.surface} />
+                {renderText(text, { mode: 'auto', presentation: props.presentation })}
+                <RawJsonDevOnly value={result} presentation={props.presentation} />
             </>
         )
     }
 
+    // The file diffs are the output; successful patches need no empty-output badge.
+    if (props.block.tool.state === 'completed' && !(isObject(result) && result.success === false)) {
+        return <RawJsonDevOnly value={result} presentation={props.presentation} />
+    }
+
     if (result === undefined || result === null) {
-        return props.block.tool.state === 'completed'
-            ? <ResultStatusPill text="Done" />
-            : <ResultStatusPill text={placeholderForState(props.block)} />
+        return <ResultStatusPill text={placeholderForState(props.block)} />
     }
 
     return (
         <>
             <ResultStatusPill text="(no output)" />
-            <RawJsonDevOnly value={result} surface={props.surface} />
+            <RawJsonDevOnly value={result} presentation={props.presentation} />
         </>
     )
 }
@@ -776,8 +582,8 @@ const CodexReasoningResultView: ToolViewComponent = (props: ToolViewProps) => {
     if (text) {
         return (
             <>
-                {renderText(text, { mode: 'auto', collapseLongContent: props.surface === 'inline', surface: props.surface })}
-                <RawJsonDevOnly value={result} surface={props.surface} />
+                {renderText(text, { mode: 'auto', presentation: props.presentation })}
+                <RawJsonDevOnly value={result} presentation={props.presentation} />
             </>
         )
     }
@@ -785,7 +591,7 @@ const CodexReasoningResultView: ToolViewComponent = (props: ToolViewProps) => {
     return (
         <>
             <ResultStatusPill text="(no output)" />
-            <RawJsonDevOnly value={result} surface={props.surface} />
+            <RawJsonDevOnly value={result} presentation={props.presentation} />
         </>
     )
 }
@@ -802,8 +608,8 @@ const CodexDiffResultView: ToolViewComponent = (props: ToolViewProps) => {
     if (text) {
         return (
             <>
-                {renderText(text, { mode: 'code', language: 'diff', collapseLongContent: props.surface === 'inline', surface: props.surface })}
-                <RawJsonDevOnly value={result} surface={props.surface} />
+                {renderText(text, { mode: 'code', language: 'diff', presentation: props.presentation })}
+                <RawJsonDevOnly value={result} presentation={props.presentation} />
             </>
         )
     }
@@ -811,7 +617,7 @@ const CodexDiffResultView: ToolViewComponent = (props: ToolViewProps) => {
     return (
         <>
             <ResultStatusPill text="Done" />
-            <RawJsonDevOnly value={result} surface={props.surface} />
+            <RawJsonDevOnly value={result} presentation={props.presentation} />
         </>
     )
 }
@@ -836,7 +642,7 @@ function AgentIdPill(props: { label: string; value: string }) {
 
 const CodexAgentResultView: ToolViewComponent = (props: ToolViewProps) => {
     const { name, state, result, input } = props.block.tool
-    const showDetails = props.surface === 'dialog'
+    const showDetails = props.presentation === 'expanded'
 
     if (result === undefined || result === null) {
         return <ResultStatusPill text={getCodexAgentActivity(input) ?? placeholderForState(props.block)} />
@@ -860,7 +666,7 @@ const CodexAgentResultView: ToolViewComponent = (props: ToolViewProps) => {
                     {parsed.nickname ? <AgentIdPill label="Name" value={parsed.nickname} /> : null}
                     {parsed.taskName ? <AgentIdPill label="Task" value={parsed.taskName} /> : null}
                     {parsed.agentId ? <AgentIdPill label="ID" value={parsed.agentId} /> : null}
-                    {showDetails ? <RawJsonDevOnly value={result} surface={props.surface} /> : null}
+                    {showDetails ? <RawJsonDevOnly value={result} presentation={props.presentation} /> : null}
                 </div>
             )
         }
@@ -895,14 +701,14 @@ const CodexAgentResultView: ToolViewComponent = (props: ToolViewProps) => {
                                     </div>
                                     {status.text ? (
                                         <div className="text-sm text-[var(--app-fg)]">
-                                            {renderText(status.text, { mode: 'auto', collapseLongContent: props.surface === 'inline', surface: props.surface })}
+                                            {renderText(status.text, { mode: 'auto', presentation: props.presentation })}
                                         </div>
                                     ) : null}
                                 </div>
                             ))}
                         </div>
                     ) : null}
-                    {showDetails ? <RawJsonDevOnly value={result} surface={props.surface} /> : null}
+                    {showDetails ? <RawJsonDevOnly value={result} presentation={props.presentation} /> : null}
                 </div>
             )
         }
@@ -921,10 +727,10 @@ const CodexAgentResultView: ToolViewComponent = (props: ToolViewProps) => {
                     </div>
                     {showDetails && parsed.text ? (
                         <div className="text-sm text-[var(--app-fg)]">
-                            {renderText(parsed.text, { mode: 'auto', collapseLongContent: props.surface === 'inline', surface: props.surface })}
+                            {renderText(parsed.text, { mode: 'auto', presentation: props.presentation })}
                         </div>
                     ) : null}
-                    {showDetails ? <RawJsonDevOnly value={result} surface={props.surface} /> : null}
+                    {showDetails ? <RawJsonDevOnly value={result} presentation={props.presentation} /> : null}
                 </div>
             )
         }
@@ -957,7 +763,7 @@ const CodexAgentResultView: ToolViewComponent = (props: ToolViewProps) => {
                             ))}
                         </div>
                     ) : null}
-                    {showDetails ? <RawJsonDevOnly value={result} surface={props.surface} /> : null}
+                    {showDetails ? <RawJsonDevOnly value={result} presentation={props.presentation} /> : null}
                 </div>
             )
         }
@@ -971,8 +777,8 @@ const CodexAgentResultView: ToolViewComponent = (props: ToolViewProps) => {
 
         return (
             <>
-                {renderText(text, { mode: 'auto', collapseLongContent: props.surface === 'inline', surface: props.surface })}
-                {typeof result === 'object' ? <RawJsonDevOnly value={result} surface={props.surface} /> : null}
+                {renderText(text, { mode: 'auto', presentation: props.presentation })}
+                {typeof result === 'object' ? <RawJsonDevOnly value={result} presentation={props.presentation} /> : null}
             </>
         )
     }
@@ -1030,11 +836,11 @@ const GenericResultView: ToolViewComponent = (props: ToolViewProps) => {
                         ? renderReadTextResult(
                             parsed.output.trim(),
                             extractReadPathFromInput(props.block.tool.input),
-                            props.surface,
+                            props.presentation,
                             props.block.tool.nativeKind === 'agy-numbered-read'
                         )
-                        : renderText(parsed.output.trim(), { mode: 'code', language: 'text', collapseLongContent: props.surface === 'inline', surface: props.surface })}
-                    <RawJsonDevOnly value={result} surface={props.surface} />
+                        : renderText(parsed.output.trim(), { mode: 'code', language: 'text', presentation: props.presentation })}
+                    <RawJsonDevOnly value={result} presentation={props.presentation} />
                 </>
             )
         }
@@ -1050,26 +856,26 @@ const GenericResultView: ToolViewComponent = (props: ToolViewProps) => {
                         return renderReadTextResult(
                             unwrapped.body,
                             unwrapped.path ?? extractReadPathFromInput(props.block.tool.input),
-                            props.surface,
+                            props.presentation,
                             unwrapped.isOpencodeRead || props.block.tool.nativeKind === 'agy-numbered-read'
                         )
                     })()
-                    : renderText(text, { mode: 'auto', collapseLongContent: props.surface === 'inline', surface: props.surface })}
-                {typeof result === 'object' ? <RawJsonDevOnly value={result} surface={props.surface} /> : null}
+                    : renderText(text, { mode: 'auto', presentation: props.presentation })}
+                {typeof result === 'object' ? <RawJsonDevOnly value={result} presentation={props.presentation} /> : null}
             </>
         )
     }
 
     if (typeof result === 'string') {
-        return renderText(result, { mode: 'auto', collapseLongContent: props.surface === 'inline', surface: props.surface })
+        return renderText(result, { mode: 'auto', presentation: props.presentation })
     }
 
-    return <CodeBlock code={safeStringify(result)} language="json" title="JSON" {...resultCodeBlockProps(props.surface, props.surface === 'inline')} />
+    return <CodeBlock code={safeStringify(result)} language="json" title="JSON" {...resultCodeBlockProps(props.presentation)} />
 }
 
-export const toolResultViewRegistry: Record<string, ToolViewComponent> = {
+const toolResultViewRegistry: Record<string, ToolViewComponent> = {
     Task: MarkdownResultView,
-    Bash: BashResultView,
+    Bash: TerminalResultView,
     Glob: LineListResultView,
     Grep: LineListResultView,
     LS: LineListResultView,
@@ -1083,7 +889,7 @@ export const toolResultViewRegistry: Record<string, ToolViewComponent> = {
     NotebookRead: ReadResultView,
     NotebookEdit: MutationResultView,
     TodoWrite: TodoWriteResultView,
-    CodexBash: CodexBashResultView,
+    CodexBash: TerminalResultView,
     CodexReasoning: CodexReasoningResultView,
     CodexPatch: CodexPatchResultView,
     CodexDiff: CodexDiffResultView,
@@ -1105,8 +911,9 @@ export const toolResultViewRegistry: Record<string, ToolViewComponent> = {
 }
 
 const GoalResultView: ToolViewComponent = (props) => {
+    // Goal results retain their metadata and raw JSON in trace rows too.
     return props.block.tool.state === 'completed' && parseGoalToolResult(props.block.tool.result)
-        ? <GoalView {...props} surface={props.surface ?? 'dialog'} />
+        ? <GoalView {...props} presentation="expanded" />
         : <GenericResultView {...props} />
 }
 

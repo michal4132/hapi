@@ -820,6 +820,7 @@ export function HappyThread(props: {
     const topSentinelRef = useRef<HTMLDivElement | null>(null)
     const pendingScrollRef = useRef<PendingScrollRestore | null>(null)
     const scrollPositionRef = useRef(new ChatScrollPosition())
+    const disclosureFrameRef = useRef<number | null>(null)
     const isLoadingMoreRef = useRef(props.isLoadingMoreMessages)
     const hasMoreMessagesRef = useRef(props.hasMoreMessages)
     const isSyncingTailRef = useRef(props.isSyncingTail)
@@ -1746,6 +1747,48 @@ export function HappyThread(props: {
         autoScrollEnabledRef.current = followLatest && atBottomRef.current
     }, [clearInitialScrollTimers])
 
+    useEffect(() => () => {
+        if (disclosureFrameRef.current !== null) {
+            cancelAnimationFrame(disclosureFrameRef.current)
+            disclosureFrameRef.current = null
+        }
+    }, [props.sessionId])
+
+    const handleToolDisclosureClick = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
+        if (!(event.target instanceof Element)) return
+        const trigger = event.target.closest<HTMLElement>('summary, button[aria-expanded], button[data-tool-resize]')
+        const viewport = viewportRef.current
+        if (!viewport || !trigger?.closest('[data-tool-card], [data-chat-card]')) return
+
+        // In the bottom-origin layout, growing a tool moves its header upward.
+        // Choose the user's trigger as the reading anchor before React (or a
+        // native <details>) changes height. Restore after the click commits,
+        // even if opening one sibling and closing another preserves total
+        // height. ResizeObserver also handles later highlighting/layout.
+        clearInitialScrollTimers()
+        initialScrollDeadlineRef.current = 0
+        autoScrollEnabledRef.current = false
+        atBottomRef.current = false
+        if (tailScrollInProgressRef.current) viewport.scrollTop = viewport.scrollTop
+        tailScrollInProgressRef.current = false
+        // A preview's footer moves below the revealed content. Anchor its
+        // section when expanding so the new lines appear below the preview.
+        const anchor = trigger.matches('[data-tool-section-toggle][aria-expanded="false"]')
+            ? trigger.closest<HTMLElement>('[data-tool-section]') ?? trigger
+            : trigger
+        scrollPositionRef.current.captureElement(viewport, anchor)
+        lastScrollTopRef.current = viewport.scrollTop
+        if (disclosureFrameRef.current !== null) cancelAnimationFrame(disclosureFrameRef.current)
+        disclosureFrameRef.current = requestAnimationFrame(() => {
+            disclosureFrameRef.current = null
+            if (viewportRef.current !== viewport || autoScrollEnabledRef.current
+                || tailScrollInProgressRef.current || historyLoaderRef.current.phase === 'awaiting-render') return
+            scrollPositionRef.current.reconcile(viewport)
+            lastScrollTopRef.current = viewport.scrollTop
+        })
+    }, [clearInitialScrollTimers])
+
+    // Scroll to bottom handler for the indicator button
     const scrollToBottom = useCallback(() => {
         userCancelledInitialTailRef.current = false
         if (activeSearchTargetId) {
@@ -2966,6 +3009,7 @@ export function HappyThread(props: {
                 >
                     <div
                         ref={viewportRef}
+                        onClickCapture={handleToolDisclosureClick}
                         className="app-scroll-y chat-scroll-y min-h-0 flex-1 overflow-x-hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--app-link)]"
                         tabIndex={0}
                     >

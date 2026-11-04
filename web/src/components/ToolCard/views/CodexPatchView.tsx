@@ -1,38 +1,77 @@
+import { useMemo } from 'react'
+import { useChatCardExpansion } from '@/components/AssistantChat/cardExpansion'
 import type { ToolViewProps } from '@/components/ToolCard/views/_all'
-import { codexPatchFiles } from '@/components/ToolCard/codexPatch'
+import { UnifiedDiff } from '@/components/SessionFiles/UnifiedDiff'
+import { ToolCardListItem } from '../ToolCardListItem'
+import { FileDiffIcon } from '../icons'
+import { codexPatchFiles, type CodexPatchFile } from '../codexPatch'
+import { CopyIcon, CheckIcon, WrapIcon } from '@/components/icons'
+import { useCodeWrap } from '@/hooks/useCodeWrap'
+import { useCopyToClipboard } from '@/hooks/useCopyToClipboard'
+import { useTranslation } from '@/lib/use-translation'
+import { unifiedDiffCounts } from '@/lib/unified-diff'
 import { basename, resolveDisplayPath } from '@/utils/path'
 
-function PatchLines({ diff }: { diff: string }) {
-    // Keep hunk boundaries, context, and original line prefixes intact.
-    const lines = diff.replace(/\r?\n$/, '').split(/\r?\n/)
-    const firstHunk = lines.findIndex(line => line.startsWith('@@'))
+function PatchFile(props: { change: CodexPatchFile; disclosureId: string; metadata: ToolViewProps['metadata'] }) {
+    const { change, metadata } = props
+    const { t } = useTranslation()
+    const [open, setOpen] = useChatCardExpansion(props.disclosureId)
+    const { codeWrap, setCodeWrap } = useCodeWrap()
+    const { copied, copy } = useCopyToClipboard()
+    const display = resolveDisplayPath(change.path, metadata)
+    const destination = change.movePath ? resolveDisplayPath(change.movePath, metadata) : null
+    const label = destination ? `${display} → ${destination}` : display
+    const counts = useMemo(() => change.diff === null ? null : unifiedDiffCounts(change.diff), [change.diff])
     return (
-        <pre className="overflow-x-auto rounded-md bg-[var(--app-code-bg)] text-xs">
-            {lines.map((line, index) => {
-                const body = firstHunk < 0 || index > firstHunk
-                const color = body && line.startsWith('+') ? 'bg-[var(--app-diff-added-bg)] text-[var(--app-diff-added-text)]'
-                    : body && line.startsWith('-') ? 'bg-[var(--app-diff-removed-bg)] text-[var(--app-diff-removed-text)]'
-                    : 'text-[var(--app-hint)]'
-                return <span key={index} className={`block min-w-max px-2 ${color}`}>{line || ' '}</span>
-            })}
-        </pre>
+        <ToolCardListItem data-patch-file={change.path} label={label} open={open} onToggle={() => setOpen(value => !value)}
+            header={<>
+                <span className="flex h-5 w-3 shrink-0 items-center justify-center text-[var(--app-hint)]">
+                    <FileDiffIcon className="h-3 w-3" />
+                </span>
+                <span className="min-w-0 flex-1 truncate font-mono text-xs leading-5" title={label}>
+                    {destination ? `${basename(display)} → ${basename(destination)}` : basename(display)}
+                </span>
+                {counts && (counts.added > 0 || counts.removed > 0) ? <span className="flex shrink-0 gap-1.5 font-mono text-xs leading-5">
+                    <span className="text-emerald-600 dark:text-emerald-400">+{counts.added}</span>
+                    <span className="text-red-600 dark:text-red-400">−{counts.removed}</span>
+                </span> : null}
+            </>}
+            actions={open && change.diff ? <div className="flex shrink-0 gap-0.5 pr-3 text-[var(--app-hint)]">
+                <button type="button" data-tool-resize aria-pressed={codeWrap}
+                    title={t(codeWrap ? 'code.wrap.disable' : 'code.wrap.enable')}
+                    aria-label={t(codeWrap ? 'code.wrap.disable' : 'code.wrap.enable')}
+                    onClick={() => setCodeWrap(!codeWrap)}
+                    className="rounded p-1 hover:text-[var(--app-fg)] focus-visible:ring-2 focus-visible:ring-[var(--app-link)]">
+                    <WrapIcon className="h-3.5 w-3.5" />
+                </button>
+                <button type="button" title={t(copied ? 'message.copied' : 'code.copy')}
+                    aria-label={t(copied ? 'message.copied' : 'code.copy')}
+                    onClick={() => { if (change.diff !== null) void copy(change.diff) }}
+                    className="rounded p-1 hover:text-[var(--app-fg)] focus-visible:ring-2 focus-visible:ring-[var(--app-link)]">
+                    {copied ? <CheckIcon className="h-3.5 w-3.5" /> : <CopyIcon className="h-3.5 w-3.5" />}
+                </button>
+            </div> : null}>
+            <div className="min-w-0 border-t border-[var(--app-border)]">
+                {change.diff ? <UnifiedDiff diff={change.diff} wrap={codeWrap} /> : (
+                    <div className="px-3 py-2 text-xs text-[var(--app-hint)]">
+                        {t(change.diff === null ? 'tool.patch.diffUnavailable' : 'file.page.noChanges')}
+                    </div>
+                )}
+            </div>
+        </ToolCardListItem>
     )
 }
 
 export function CodexPatchView(props: ToolViewProps) {
-    const files = codexPatchFiles(props.block.tool.input)
-    return (
-        <div className="flex min-w-0 flex-col gap-1">
-            {files.map(({ path, diff }, index) => {
-                const display = resolveDisplayPath(path, props.metadata)
-                const pathInCardHeader = props.surface === 'inline' && files.length === 1 && display === basename(display)
-                return (
-                    <div key={index} className="min-w-0">
-                        {!pathInCardHeader && <div className="break-all font-mono text-sm">{display}</div>}
-                        {diff && <PatchLines diff={diff} />}
-                    </div>
-                )
-            })}
-        </div>
-    )
+    const changes = useMemo(() => codexPatchFiles(props.block.tool.input), [props.block.tool.input])
+    if (changes.length === 0) return null
+    const occurrences = new Map<string, number>()
+    return <div className="min-w-0">
+        {changes.map(change => {
+            const occurrence = occurrences.get(change.path) ?? 0
+            occurrences.set(change.path, occurrence + 1)
+            const id = `file:${occurrence}:${change.path}`
+            return <PatchFile key={id} disclosureId={id} change={change} metadata={props.metadata} />
+        })}
+    </div>
 }

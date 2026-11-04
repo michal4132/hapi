@@ -2,8 +2,13 @@ import { render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import type { ReactElement } from 'react'
 import type { ChatToolCall, ToolCallBlock } from '@/chat/types'
-import { ToolDetailDialogContent } from '@/components/ToolCard/ToolCard'
+import { ToolExpandedContent } from '@/components/ToolCard/ToolCard'
+import { getToolTimingDetails } from './toolTiming'
 import { I18nProvider } from '@/lib/i18n-context'
+
+function ExpandedContent(props: { block: ToolCallBlock; metadata: null }) {
+    return <ToolExpandedContent {...props} timing={getToolTimingDetails(props.block.tool, 0)} />
+}
 
 function renderWithI18n(ui: ReactElement) {
     return render(<I18nProvider>{ui}</I18nProvider>)
@@ -33,10 +38,10 @@ function makeBlock(tool: Partial<ChatToolCall>): ToolCallBlock {
     }
 }
 
-describe('ToolDetailDialogContent — shell input rendering', () => {
-    it('renders the OpenCode bash command as a Command code block (not raw JSON)', () => {
+describe('ToolExpandedContent — shell input rendering', () => {
+    it('renders the OpenCode bash command as inline terminal content', () => {
         renderWithI18n(
-            <ToolDetailDialogContent
+            <ExpandedContent
                 block={makeBlock({
                     name: 'bash',
                     input: { command: 'ls -la /tmp', cwd: '/workspace/demo', description: 'List files' },
@@ -45,15 +50,14 @@ describe('ToolDetailDialogContent — shell input rendering', () => {
             />
         )
 
-        // Exactly one 'Input' label: the section heading (no JSON block title).
-        expect(screen.getByText('Command')).toBeTruthy()
+        expect(document.querySelector('[data-terminal-tool-detail]')).not.toBeNull()
         expect(screen.getByText('ls -la /tmp')).toBeTruthy()
-        expect(screen.getAllByText('Input')).toHaveLength(1)
+        expect(screen.getByText('Input')).not.toBeVisible()
     })
 
-    it('renders the OpenCode command-name card (execute kind) as a Command code block', () => {
+    it('renders the OpenCode command-name card (execute kind) as inline terminal content', () => {
         renderWithI18n(
-            <ToolDetailDialogContent
+            <ExpandedContent
                 block={makeBlock({
                     // OpenCode v2 titles the call after the raw command; the
                     // shell signal is the `execute` native kind on the wire.
@@ -65,15 +69,15 @@ describe('ToolDetailDialogContent — shell input rendering', () => {
             />
         )
 
-        expect(screen.getByText('Command')).toBeTruthy()
+        expect(document.querySelector('[data-terminal-tool-detail]')).not.toBeNull()
         expect(screen.getByText('ls')).toBeTruthy()
         expect(screen.queryByText('cwd')).toBeNull()
-        expect(screen.getAllByText('Input')).toHaveLength(1)
+        expect(screen.getByText('Input')).not.toBeVisible()
     })
 
     it('renders the shell result with line breaks preserved, not as markdown links', () => {
         const { container } = renderWithI18n(
-            <ToolDetailDialogContent
+            <ExpandedContent
                 block={makeBlock({
                     name: 'ls',
                     nativeKind: 'execute',
@@ -87,7 +91,7 @@ describe('ToolDetailDialogContent — shell input rendering', () => {
         // Terminal result view (same as the canonical Bash card): monospace
         // preformatted output. The generic markdown view would collapse the
         // lines onto one and autolink the file names.
-        expect(container.querySelector('pre')).not.toBeNull()
+        expect(container.querySelector('[data-tool-output] [data-terminal-text]')?.textContent).toBe('README.md\npackage.json\nsrc\n')
         expect(container.querySelector('a')).toBeNull()
         expect(container.textContent).toContain('README.md')
         expect(container.textContent).toContain('package.json')
@@ -96,40 +100,38 @@ describe('ToolDetailDialogContent — shell input rendering', () => {
 
     it('keeps the canonical Bash command block unchanged', () => {
         renderWithI18n(
-            <ToolDetailDialogContent
+            <ExpandedContent
                 block={makeBlock({ name: 'Bash', input: { command: 'echo hi' } })}
                 metadata={null}
             />
         )
 
-        expect(screen.getByText('Command')).toBeTruthy()
+        expect(document.querySelector('[data-terminal-tool-detail]')).not.toBeNull()
         expect(screen.getByText('echo hi')).toBeTruthy()
-        expect(screen.getAllByText('Input')).toHaveLength(1)
+        expect(screen.getByText('Input')).not.toBeVisible()
     })
 
     it('keeps the CodexBash command block unchanged', () => {
         renderWithI18n(
-            <ToolDetailDialogContent
+            <ExpandedContent
                 block={makeBlock({ name: 'CodexBash', input: { command: 'cat README.md' } })}
                 metadata={null}
             />
         )
 
-        expect(screen.getByText('Command')).toBeTruthy()
+        expect(document.querySelector('[data-terminal-tool-detail]')).not.toBeNull()
         expect(screen.getByText('cat README.md')).toBeTruthy()
     })
 
     it('still renders raw JSON for non-shell tools', () => {
         const { container } = renderWithI18n(
-            <ToolDetailDialogContent
+            <ExpandedContent
                 block={makeBlock({ name: 'Read', input: { file_path: 'src/a.ts' } })}
                 metadata={null}
             />
         )
 
         expect(screen.queryByText('Command')).toBeNull()
-        // Section heading plus the JSON block title.
-        expect(screen.getAllByText('Input')).toHaveLength(2)
         expect(container.textContent).toContain('file_path')
     })
 })

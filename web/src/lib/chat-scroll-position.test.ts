@@ -104,3 +104,54 @@ describe('chat reading position controller', () => {
         }
     })
 })
+
+describe('tool disclosure anchoring', () => {
+    it('keeps the clicked header fixed on expansion, late layout, and collapse', () => {
+        const { viewport, row, position } = fixture()
+        row('message', -500)
+        const header = row('header', -300)
+        viewport.scrollTop = -600
+        position.captureElement(viewport, header.element)
+        const top = header.element.getBoundingClientRect().top
+        header.position -= 400 // bottom-origin content grows upward
+        position.reconcile(viewport)
+        expect(header.element.getBoundingClientRect().top).toBe(top)
+        expect(viewport.scrollTop).toBe(-1000)
+        position.reconcile(viewport) // our own scroll event must not undo it
+        expect(viewport.scrollTop).toBe(-1000)
+        header.position -= 80 // delayed highlighting or streamed output
+        position.reconcile(viewport)
+        expect(header.element.getBoundingClientRect().top).toBe(top)
+        position.captureElement(viewport, header.element)
+        header.position += 480
+        position.reconcile(viewport)
+        expect(header.element.getBoundingClientRect().top).toBe(top)
+        expect(viewport.scrollTop).toBe(-600)
+    })
+
+    it('does not lock subsequent user scrolling to the disclosure', () => {
+        const { viewport, row, position } = fixture()
+        row('message', -500)
+        const header = row('header', -300)
+        viewport.scrollTop = -600
+        position.captureElement(viewport, header.element)
+        const top = header.element.getBoundingClientRect().top
+        header.position -= 400
+        viewport.scrollTop -= 50 // user moves before the resize callback
+        position.reconcile(viewport)
+        expect(header.element.getBoundingClientRect().top).toBe(top + 50)
+        expect(viewport.scrollTop).toBe(-1050)
+    })
+
+    it('falls back to the message when the clicked control is removed', () => {
+        const { viewport, row, position } = fixture()
+        const message = row('message', -500)
+        const header = row('header', -300)
+        viewport.scrollTop = -600
+        position.captureElement(viewport, header.element)
+        header.element.remove()
+        message.position -= 200
+        position.reconcile(viewport)
+        expect(viewport.scrollTop).toBe(-800)
+    })
+})

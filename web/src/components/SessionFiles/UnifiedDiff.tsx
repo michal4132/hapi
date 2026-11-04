@@ -1,66 +1,20 @@
 import { Whitespace } from '@/components/Whitespace'
 import { useShowWhitespace } from '@/hooks/useShowWhitespace'
 import { useMemo } from 'react'
-
-type DiffLine = {
-    text: string
-    kind: 'context' | 'added' | 'removed' | 'meta'
-    oldNumber?: number
-    newNumber?: number
-}
-
-function parseLines(diff: string): DiffLine[] {
-    const lines = diff.split('\n')
-    if (lines.at(-1) === '') lines.pop()
-    let oldNumber = 0
-    let newNumber = 0
-    let oldRemaining = 0
-    let newRemaining = 0
-
-    return lines.map((text): DiffLine => {
-        const hunk = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(text)
-        if (hunk) {
-            oldNumber = Number(hunk[1])
-            newNumber = Number(hunk[3])
-            oldRemaining = Number(hunk[2] ?? 1)
-            newRemaining = Number(hunk[4] ?? 1)
-        } else if (text.startsWith('\\')) {
-            // A missing-newline marker consumes neither side of a hunk.
-        } else if (oldRemaining > 0 || newRemaining > 0) {
-            if (text.startsWith('+')) {
-                newRemaining--
-                return { text, kind: 'added', newNumber: newNumber++ }
-            }
-            if (text.startsWith('-')) {
-                oldRemaining--
-                return { text, kind: 'removed', oldNumber: oldNumber++ }
-            }
-            if (text.startsWith(' ')) {
-                oldRemaining--
-                newRemaining--
-                return { text, kind: 'context', oldNumber: oldNumber++, newNumber: newNumber++ }
-            }
-            oldRemaining = 0
-            newRemaining = 0
-        }
-        return { text, kind: 'meta' }
-    }).filter((line) => (
-        // The file card already identifies the path. Keep meaningful metadata
-        // (renames, modes, binary notices), without repeating Git's boilerplate.
-        line.kind !== 'meta' || !/^(diff --(?:git|cc|combined) |index |--- |\+\+\+ )/.test(line.text)
-    ))
-}
+import { parseUnifiedDiffLines } from '@/lib/unified-diff'
 
 /** Render the patch itself so hunk offsets and metadata are preserved. */
-export function UnifiedDiff(props: { diff: string; wrap: boolean }) {
+export function UnifiedDiff(props: { diff: string; wrap: boolean; showFileHeaders?: boolean }) {
     const { showWhitespace } = useShowWhitespace()
-    const lines = useMemo(() => parseLines(props.diff), [props.diff])
+    const lines = useMemo(() => parseUnifiedDiffLines(props.diff, props.showFileHeaders), [props.diff, props.showFileHeaders])
     const numberWidth = useMemo(() => lines.reduce((width, line) => Math.max(
         width, String(Math.max(line.oldNumber ?? 0, line.newNumber ?? 0)).length,
     ), 2), [lines])
 
+    // Reserve the native scrollbar during layout. WebKit can add an overflow-auto
+    // scrollbar to a long diff after its ancestors' heights have been computed.
     return (
-        <div className="max-w-full overflow-x-auto bg-[var(--app-code-bg)]">
+        <div className={`code-scrollbar max-w-full bg-[var(--app-code-bg)] ${props.wrap ? 'overflow-x-hidden' : 'overflow-x-scroll'}`}>
             <div className={`font-mono text-xs leading-5 ${props.wrap ? 'w-full' : 'w-max min-w-full'}`}>
                 {lines.map((line, index) => (
                     <div

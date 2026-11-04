@@ -100,7 +100,7 @@ describe('extractTodoChecklist', () => {
 })
 
 describe('update_plan tool presentation', () => {
-    it('shows plan title, step count, and expanded body when steps exist', () => {
+    it('shows the plan title and step count when steps exist', () => {
         const presentation = getToolPresentation({
             toolName: 'update_plan',
             input: {
@@ -110,28 +110,24 @@ describe('update_plan tool presentation', () => {
                 ]
             },
             result: undefined,
-            childrenCount: 0,
             description: null,
             metadata: null
         })
 
         expect(presentation.title).toBe('Plan')
         expect(presentation.subtitle).toBe('2 steps')
-        expect(presentation.minimal).toBe(false)
     })
 
-    it('stays minimal when there are no valid steps', () => {
+    it('omits the step count when there are no valid steps', () => {
         const presentation = getToolPresentation({
             toolName: 'update_plan',
             input: { plan: [{ status: 'completed' }] },
             result: undefined,
-            childrenCount: 0,
             description: null,
             metadata: null
         })
 
         expect(presentation.subtitle).toBeNull()
-        expect(presentation.minimal).toBe(true)
     })
 })
 
@@ -147,6 +143,7 @@ describe('UpdatePlanView', () => {
                     ]
                 })}
                 metadata={null}
+                presentation="expanded"
             />
         )
 
@@ -160,7 +157,7 @@ describe('UpdatePlanView', () => {
         expect(pending.className).toContain('text-[var(--app-hint)]')
     })
 
-    it('is registered as the compact tool view', () => {
+    it('is registered as the plan tool view', () => {
         expect(getToolViewComponent('update_plan')).toBe(UpdatePlanView)
     })
 })

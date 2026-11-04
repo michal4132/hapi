@@ -2,6 +2,7 @@ import type { HTMLAttributes } from 'react'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { I18nProvider } from '@/lib/i18n-context'
+import { ChatCardExpansionProvider } from '../cardExpansion'
 import { HappySystemMessage } from './SystemMessage'
 
 const { message } = vi.hoisted(() => ({
@@ -25,7 +26,7 @@ const goal = {
 function show(text: string, eventType = 'message', kind = 'event') {
     message.content = [{ type: 'text', text }]
     message.metadata.custom = { kind, event: { type: eventType, message: text } }
-    return render(<I18nProvider><HappySystemMessage /></I18nProvider>)
+    return render(<I18nProvider><HappySystemMessage /></I18nProvider>, { wrapper: ChatCardExpansionProvider })
 }
 
 beforeEach(() => { message.role = 'system' })
@@ -79,7 +80,7 @@ describe('common compaction information presentation', () => {
     function compact(summary: string, facts: Record<string, number> = {}) {
         message.content = [{ type: 'text', text: summary }]
         message.metadata.custom = { kind: 'compact-summary', event: { type: 'compact-summary', summary, ...facts } }
-        return render(<I18nProvider><HappySystemMessage /></I18nProvider>)
+        return render(<I18nProvider><HappySystemMessage /></I18nProvider>, { wrapper: ChatCardExpansionProvider })
     }
     it('uses the same ordinary status-line component for start and no-info completion', () => {
         const started = show('Compaction started')

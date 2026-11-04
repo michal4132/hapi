@@ -7,30 +7,13 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Di
 import { usePointerFocusRing } from '@/hooks/usePointerFocusRing'
 import { useCodeWrap } from '@/hooks/useCodeWrap'
 import { WrapIcon } from '@/components/icons'
+import { countChangedLines, splitDiffLines } from '@/lib/unified-diff'
 import { cn } from '@/lib/utils'
 import { useTranslation } from '@/lib/use-translation'
 
 function countLines(text: string) {
     if (text.length === 0) return 0
     return splitDiffLines(text).length
-}
-
-function splitDiffLines(text: string): string[] {
-    if (text.length === 0) return []
-    const lines = text.split('\n')
-    if (lines.length > 0 && lines[lines.length - 1] === '') {
-        lines.pop()
-    }
-    return lines
-}
-
-function countChangedLines(parts: ReturnType<typeof diffLines>, kind: 'added' | 'removed') {
-    return parts.reduce((sum, part) => {
-        if ((kind === 'added' && !part.added) || (kind === 'removed' && !part.removed)) {
-            return sum
-        }
-        return sum + splitDiffLines(part.value).length
-    }, 0)
 }
 
 function DiffStatBadge(props: { tone: 'added' | 'removed'; value: number }) {

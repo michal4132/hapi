@@ -1,3 +1,4 @@
+import { getToolGroupTiming } from './toolTiming'
 import { useCallback, useState } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -7,7 +8,7 @@ import {
     HappyChatProvider,
     type OlderHistoryLoadResult
 } from '@/components/AssistantChat/context'
-import { getToolGroupTiming, ToolGroupCard } from '@/components/ToolCard/ToolGroupCard'
+import { ToolGroupCard } from '@/components/ToolCard/ToolGroupCard'
 import { I18nProvider } from '@/lib/i18n-context'
 
 function makeToolBlock(id: string, name: string, input: unknown = {}): ToolCallBlock {
@@ -112,17 +113,12 @@ describe('ToolGroupCard', () => {
         const view = renderCard(makeGroup())
 
         expect(screen.getByRole('button', { name: /inspect a\.ts/i })).toHaveAttribute('aria-expanded', 'false')
-        expect(screen.getByText('Run 1 · Read 1')).toBeInTheDocument()
-        expect(screen.getByText('Actions 2')).toBeInTheDocument()
-        expect(screen.getByText('Actions 2')).toHaveClass('inline-flex', 'sm:hidden')
-        expect(screen.getByText('Run 1 · Read 1')).toHaveClass('hidden', 'sm:inline-flex')
-        expect(screen.queryByText('2 actions')).not.toBeInTheDocument()
-        expect(screen.getByText('Run 1 · Read 1')).toHaveClass('text-xs', 'font-normal', 'text-[var(--app-hint)]')
-        expect(within(view.container).getByTestId('tool-group-card-header')).toHaveClass('px-3', 'pt-2', 'pb-2')
+        expect(screen.getByText('2 actions')).toBeInTheDocument()
+        expect(screen.queryByText('Started')).not.toBeInTheDocument()
+        expect(screen.queryByText('Actions 2')).not.toBeInTheDocument()
+        expect(within(view.container).getByTestId('tool-group-card-header')).toHaveClass('px-3', 'py-2')
         expect(screen.queryByText('src/a.ts')).not.toBeInTheDocument()
         expect(screen.queryByText('bun test')).not.toBeInTheDocument()
-
-        expect(view.container.innerHTML).toContain('bg-[var(--app-tool-group-bg)]')
     })
 
     it('derives completed group wall-clock timing from the earliest start and latest finish', () => {
@@ -141,7 +137,39 @@ describe('ToolGroupCard', () => {
         })
     })
 
-    it('shows group start, live duration, and a spinner while collapsed and running', () => {
+    it('uses one group clock for row headers and expanded execution details', () => {
+        vi.useFakeTimers()
+        vi.setSystemTime(5000)
+        const interval = vi.spyOn(globalThis, 'setInterval')
+        const tools = ['first', 'second'].map((id, index) => {
+            const block = makeToolBlock(id, 'Bash', { command: `echo ${id}` })
+            block.tool = { ...block.tool, state: 'running', startedAt: 1000 + index * 1000, completedAt: null }
+            return block
+        })
+        const view = renderCard(makeGroup({ tools, defaultOpen: true }))
+        try {
+            const [first, second] = Array.from(view.container.querySelectorAll<HTMLElement>('[data-group-tool-row]'))
+            const firstHeader = within(first).getByRole('button', { expanded: false })
+            fireEvent.click(firstHeader)
+            fireEvent.click(within(first).getByText('Execution details'))
+            const details = within(first).getByText('Execution details').closest('details')!
+            expect(within(firstHeader).getByText('4.0s')).toBeVisible()
+            expect(within(details).getByText('4.0s')).toBeVisible()
+            act(() => vi.advanceTimersByTime(1000))
+            expect(within(firstHeader).getByText('5.0s')).toBeVisible()
+            expect(within(details).getByText('5.0s')).toBeVisible()
+            expect(within(second).getByText('4.0s')).toBeVisible()
+            fireEvent.click(within(second).getByRole('button', { expanded: false }))
+            expect(firstHeader).toHaveAttribute('aria-expanded', 'false')
+            expect(interval).toHaveBeenCalledTimes(1)
+        } finally {
+            view.unmount()
+            vi.restoreAllMocks()
+            vi.useRealTimers()
+        }
+    })
+
+    it('shows only live duration and a spinner while collapsed and running', () => {
         const startedAt = Date.now() - 5_000
         const completed = makeToolBlock('read-1', 'Read')
         completed.tool.startedAt = startedAt
@@ -160,15 +188,15 @@ describe('ToolGroupCard', () => {
         })
         const view = renderCard(group)
 
-        expect(screen.getByText(/5\.0s|6\.0s/)).toBeInTheDocument()
         expect(screen.queryByText('Started')).not.toBeInTheDocument()
+        expect(screen.queryByText('Duration')).not.toBeInTheDocument()
         expect(screen.queryByText('Finished')).not.toBeInTheDocument()
         expect(screen.getByText(/5\.0s|6\.0s/).parentElement).toHaveClass('items-center')
-        expect(screen.getByText(/5\.0s|6\.0s/).parentElement).toHaveClass('shrink-0')
+        expect(screen.getByText(/5\.0s|6\.0s/)).toHaveClass('shrink-0')
         expect(within(view.container).getByLabelText('Running')).toBeInTheDocument()
     })
 
-    it('shows only the duration in the collapsed header after every tool finishes', () => {
+    it('keeps full timing in expanded execution details', () => {
         const startedAt = Date.now() - 4_000
         const first = makeToolBlock('read-1', 'Read')
         first.tool.startedAt = startedAt
@@ -179,14 +207,15 @@ describe('ToolGroupCard', () => {
 
         renderCard(makeGroup({ tools: [first, second] }))
 
-        expect(screen.getByText('4.0s')).toBeInTheDocument()
         expect(screen.queryByText('Started')).not.toBeInTheDocument()
-        expect(screen.queryByText('Finished')).not.toBeInTheDocument()
-        expect(screen.getByText('4.0s').parentElement).toHaveClass('items-center')
-        expect(screen.getByText('4.0s').parentElement).toHaveClass('shrink-0')
+        expect(screen.getByText('4.0s')).toBeInTheDocument()
+        fireEvent.click(screen.getByRole('button', { expanded: false }))
+        fireEvent.click(screen.getByText('Execution details'))
+        expect(screen.getByText('Started')).toBeVisible()
+        expect(screen.getByText('Finished')).toBeVisible()
     })
 
-    it('expands to show compact rows and opens a detail dialog per row', async () => {
+    it('expands to show compact rows and expands full content inline per row', async () => {
         const view = renderCard(makeGroup())
         const groupToggle = within(view.container).getByRole('button', { name: /inspect a\.ts/i })
 
@@ -194,8 +223,7 @@ describe('ToolGroupCard', () => {
         fireEvent.click(groupToggle)
         expect(groupToggle).toHaveAttribute('aria-expanded', 'true')
         expect(view.container.querySelector('svg[data-state="open"]')).toBeInTheDocument()
-        expect(screen.getByText('Run 1 · Read 1')).toBeInTheDocument()
-        expect(screen.queryByText('2 actions')).not.toBeInTheDocument()
+        expect(screen.getByText('2 actions')).toBeInTheDocument()
         expect(screen.getByText('src/a.ts')).toBeInTheDocument()
         expect(screen.getByText('bun test')).toBeInTheDocument()
 
@@ -206,15 +234,34 @@ describe('ToolGroupCard', () => {
         expect(firstRowButton).toBeDefined()
         fireEvent.click(firstRowButton!)
 
-        await waitFor(() => {
-            expect(screen.getByRole('dialog')).toBeInTheDocument()
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+        expect(firstRowButton).toHaveAttribute('aria-expanded', 'true')
+        expect(view.container.querySelector('[data-tool-expanded]')).toBeInTheDocument()
+        fireEvent.click(firstRowButton!)
+        expect(view.container.querySelector('[data-tool-expanded]')).not.toBeInTheDocument()
+    })
+
+    it.each([
+        ['standard', 0], ['standard', 2], ['codex-exploration', 0], ['codex-exploration', 2],
+    ] as const)('keeps nonzero exit codes in the %s/%i row header without a duplicate footer', (mode, exitCode) => {
+        const tool = makeToolBlock('search', 'CodexBash', {
+            command: 'rg answer source.ts',
+            command_actions: [{ type: 'search', command: 'rg answer source.ts', query: 'answer', path: 'source.ts' }],
         })
-        const dialog = screen.getByRole('dialog')
-        expect(screen.getAllByText('src/a.ts')[0]).toBeInTheDocument()
-        expect(within(dialog).getAllByText('Input').length).toBeGreaterThan(0)
-        expect(within(dialog).getAllByText('Result').length).toBeGreaterThan(0)
-        expect(within(dialog).getByRole('heading').parentElement).toHaveClass('text-left')
-        expect(within(dialog).getByRole('button', { name: 'Close' })).toHaveClass('top-2')
+        tool.tool.state = exitCode === 0 ? 'completed' : 'error'
+        tool.tool.result = { stdout: '', stderr: exitCode === 0 ? '' : 'Search failed', exit_code: exitCode }
+        const { container } = renderCard(makeGroup({
+            tools: [tool], defaultOpen: true,
+            presentationMode: mode === 'codex-exploration' ? mode : undefined,
+        }))
+        const row = container.querySelector<HTMLElement>('[data-group-tool-row], [data-exploration-row]')!
+        const toggle = within(row).getByRole('button', { expanded: false })
+        if (exitCode !== 0) expect(within(toggle).getByText(`exit ${exitCode}`)).toBeVisible()
+        else expect(within(row).queryByText('exit 0')).not.toBeInTheDocument()
+        fireEvent.click(toggle)
+        expect(within(row).queryAllByText(`exit ${exitCode}`)).toHaveLength(exitCode === 0 ? 0 : 1)
+        fireEvent.click(within(row).getByText('Execution details'))
+        expect(within(row).queryAllByText(`exit ${exitCode}`)).toHaveLength(exitCode === 0 ? 0 : 1)
     })
 
     it('shows structured Codex exploration actions by default without a generic action count', () => {
@@ -262,6 +309,56 @@ describe('ToolGroupCard', () => {
         expect(screen.getByText('Search')).toBeInTheDocument()
         expect(screen.getByText('nativeTitle in web/src')).toBeInTheDocument()
         expect(screen.queryByText('2 actions')).not.toBeInTheDocument()
+
+        const read = screen.getByRole('button', { name: 'Read package.json' })
+        const search = screen.getByRole('button', { name: 'Search nativeTitle in web/src' })
+        expect(read).toHaveAttribute('aria-expanded', 'false')
+        fireEvent.click(read)
+        expect(read).toHaveAttribute('aria-expanded', 'true')
+        const readContent = document.getElementById(read.getAttribute('aria-controls')!)!
+        expect(read.closest('[data-exploration-row]')).toContainElement(readContent)
+        expect(within(readContent).getByText('cat package.json')).toBeVisible()
+        expect(readContent.querySelector('[data-tool-expanded]')).toBeInTheDocument()
+        expect(search.closest('[data-exploration-row]')?.querySelector('[data-tool-expanded]')).toBeNull()
+        fireEvent.click(search)
+        expect(read).toHaveAttribute('aria-expanded', 'false')
+        expect(readContent.querySelector('[data-tool-expanded]')).toBeNull()
+        expect(search).toHaveAttribute('aria-expanded', 'true')
+        const searchContent = document.getElementById(search.getAttribute('aria-controls')!)!
+        expect(search.closest('[data-exploration-row]')).toContainElement(searchContent)
+        expect(within(searchContent).getByText('rg nativeTitle web/src')).toBeVisible()
+        expect(screen.queryByRole('dialog')).toBeNull()
+        fireEvent.click(search)
+        expect(search).toHaveAttribute('aria-expanded', 'false')
+    })
+
+    it('closes sibling exploration rows and keeps the group open', () => {
+        const tool = makeToolBlock('read-two', 'CodexBash', {
+            command: 'cat a.ts b.ts',
+            command_actions: [
+                { type: 'read', command: 'cat a.ts', name: 'a.ts', path: '/repo/a.ts' },
+                { type: 'read', command: 'cat b.ts', name: 'b.ts', path: '/repo/b.ts' },
+            ],
+        })
+        const view = renderCard(makeGroup({ tools: [tool], defaultOpen: true, presentationMode: 'codex-exploration' }))
+        const first = screen.getByRole('button', { name: 'Read a.ts' })
+        const second = screen.getByRole('button', { name: 'Read b.ts' })
+        fireEvent.click(first)
+        fireEvent.click(second)
+        expect(first).toHaveAttribute('aria-expanded', 'false')
+        expect(second).toHaveAttribute('aria-expanded', 'true')
+        expect(view.container.querySelectorAll('[data-tool-expanded]')).toHaveLength(1)
+        expect(second.closest('[data-exploration-row]')?.querySelector('[data-tool-expanded]')).toBeInTheDocument()
+        const header = within(view.container).getByRole('button', { name: /^explored\b/i })
+        expect(header).toHaveAttribute('aria-expanded', 'true')
+        const execution = view.container.querySelector<HTMLDetailsElement>('[data-tool-card] > div:last-child > details')!
+        fireEvent.click(execution.querySelector('summary')!)
+        expect(second).toHaveAttribute('aria-expanded', 'false')
+        expect(execution.open).toBe(true)
+        expect(header).toHaveAttribute('aria-expanded', 'true')
+        fireEvent.click(first)
+        expect(execution.open).toBe(false)
+        expect(first).toHaveAttribute('aria-expanded', 'true')
     })
 
     it('uses a neutral header for all-generic tool groups without duplicate counters', () => {

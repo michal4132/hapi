@@ -1,80 +1,39 @@
+import { useMemo } from 'react'
 import type { ToolViewProps } from '@/components/ToolCard/views/_all'
 import { isObject } from '@hapi/protocol'
-import { DiffView } from '@/components/DiffView'
+import { UnifiedDiff } from '@/components/SessionFiles/UnifiedDiff'
+import { WrapIcon } from '@/components/icons'
+import { useCodeWrap } from '@/hooks/useCodeWrap'
+import { unifiedDiffCounts } from '@/lib/unified-diff'
+import { useTranslation } from '@/lib/use-translation'
 
-function parseUnifiedDiff(unifiedDiff: string): { oldText: string; newText: string; fileName?: string } {
-    const lines = unifiedDiff.split('\n')
-    const oldLines: string[] = []
-    const newLines: string[] = []
-    let fileName: string | undefined
-    let inHunk = false
+export function CodexDiffView(props: ToolViewProps) {
+    const { t } = useTranslation()
+    const { codeWrap, setCodeWrap } = useCodeWrap()
+    const input = props.block.tool.input
+    const diff = isObject(input) && typeof input.unified_diff === 'string' ? input.unified_diff : null
+    const counts = useMemo(() => unifiedDiffCounts(diff ?? ''), [diff])
+    if (diff === null) return null
 
-    for (const line of lines) {
-        if (line.startsWith('+++ b/') || line.startsWith('+++ ')) {
-            fileName = line.replace(/^\+\+\+ (b\/)?/, '')
-            continue
-        }
-
-        if (
-            line.startsWith('diff --git')
-            || line.startsWith('index ')
-            || line.startsWith('---')
-            || line.startsWith('new file mode')
-            || line.startsWith('deleted file mode')
-        ) {
-            continue
-        }
-
-        if (line.startsWith('@@')) {
-            inHunk = true
-            continue
-        }
-
-        if (!inHunk) continue
-
-        if (line.startsWith('+')) {
-            newLines.push(line.substring(1))
-        } else if (line.startsWith('-')) {
-            oldLines.push(line.substring(1))
-        } else if (line.startsWith(' ')) {
-            oldLines.push(line.substring(1))
-            newLines.push(line.substring(1))
-        } else if (line === '\\ No newline at end of file') {
-            continue
-        } else if (line === '') {
-            oldLines.push('')
-            newLines.push('')
-        }
-    }
-
-    return {
-        oldText: oldLines.join('\n'),
-        newText: newLines.join('\n'),
-        fileName
-    }
-}
-
-function renderDiff(block: ToolViewProps['block'], showFileHeader: boolean, surface?: ToolViewProps['surface']) {
-    const input = block.tool.input
-    if (!isObject(input) || typeof input.unified_diff !== 'string') return null
-
-    const parsed = parseUnifiedDiff(input.unified_diff)
     return (
-        <DiffView
-            oldString={parsed.oldText}
-            newString={parsed.newText}
-            filePath={showFileHeader ? parsed.fileName : undefined}
-            variant={showFileHeader ? 'inline' : undefined}
-            size={surface === 'dialog' ? 'comfortable' : undefined}
-            scrollY={surface === 'dialog'}
-        />
+        <div className="min-w-0 overflow-hidden rounded-lg bg-[var(--app-code-bg)]">
+            <div className="flex items-center gap-3 bg-[var(--app-code-header-bg)] px-3 py-2">
+                <span className="min-w-0 flex-1 text-xs text-[var(--app-code-header-fg)]">{t('diff.title')}</span>
+                <span className="font-mono text-xs text-[var(--app-diff-added-text)]">+{counts.added}</span>
+                <span className="font-mono text-xs text-[var(--app-diff-removed-text)]">−{counts.removed}</span>
+                <button type="button" data-tool-resize data-hapi-code-wrap-toggle="true"
+                    data-hapi-wrap-enable-label={t('code.wrap.enable')}
+                    data-hapi-wrap-disable-label={t('code.wrap.disable')}
+                    data-hapi-share-export-exclude="true"
+                    aria-pressed={codeWrap}
+                    aria-label={t(codeWrap ? 'code.wrap.disable' : 'code.wrap.enable')}
+                    title={t(codeWrap ? 'code.wrap.disable' : 'code.wrap.enable')}
+                    onClick={() => setCodeWrap(!codeWrap)}
+                    className="shrink-0 rounded p-1 text-[var(--app-hint)] hover:text-[var(--app-fg)] focus-visible:ring-2 focus-visible:ring-[var(--app-link)]">
+                    <WrapIcon className="h-4 w-4" />
+                </button>
+            </div>
+            <UnifiedDiff diff={diff} wrap={codeWrap} showFileHeaders />
+        </div>
     )
-}
-
-export function CodexDiffCompactView(props: ToolViewProps) {
-    return renderDiff(props.block, false, props.surface)
-}
-
-export function CodexDiffFullView(props: ToolViewProps) {
-    return renderDiff(props.block, true, props.surface)
 }

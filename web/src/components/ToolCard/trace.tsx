@@ -1,8 +1,8 @@
 /**
- * TraceSection — shows child tool calls inside a Task/Agent tool dialog.
- * Placed between Input and Result sections.
+ * TraceSection shows child tool calls inside an expanded Task/Agent card.
  */
 import { useState } from 'react'
+import { ChatCardExpansionProvider, useChatCardExpansion } from '@/components/AssistantChat/cardExpansion'
 import { isObject, safeStringify } from '@hapi/protocol'
 import type { ChatBlock, ToolCallBlock } from '@/chat/types'
 import type { SessionMetadataSummary } from '@/types/api'
@@ -19,12 +19,6 @@ import { isSubagentToolName } from '@/chat/subagentTool'
 // Result type narrowing (trace.tsx-internal; do NOT move to shared protocol)
 // ---------------------------------------------------------------------------
 
-type TaskToolResultSummary = {
-    totalTokens?: number
-    totalDurationMs?: number
-    totalToolUseCount?: number
-}
-
 function readSummaryFields(result: unknown): {
     totalTokens: number | null
     totalDurationMs: number | null
@@ -40,9 +34,6 @@ function readSummaryFields(result: unknown): {
         totalToolUseCount: typeof r.totalToolUseCount === 'number' ? r.totalToolUseCount : null,
     }
 }
-
-// Keep the type alias visible for documentation purposes
-type _TaskToolResultSummary = TaskToolResultSummary
 
 // ---------------------------------------------------------------------------
 // Pure helpers (exported for unit tests)
@@ -150,7 +141,7 @@ function TraceSectionInner({
     mode,
 }: TraceSectionInnerProps) {
     const { t } = useTranslation()
-    const [open, setOpen] = useState(defaultOpen)
+    const [open, setOpen] = useChatCardExpansion('trace', defaultOpen)
 
     return (
         <div className="flex flex-col gap-1">
@@ -194,14 +185,13 @@ function TraceChildList({ items, metadata, mode }: TraceChildListProps) {
             : 'flex flex-col gap-1 pl-4 border-l border-[var(--app-border)]'
         }>
             {items.map((child) => (
-                <TraceChildRow
-                    key={child.id}
+                <ChatCardExpansionProvider key={child.id}><TraceChildRow
                     child={child}
                     metadata={metadata}
                     expanded={expandedId === child.id}
                     onToggle={() => setExpandedId((prev) => (prev === child.id ? null : child.id))}
                     mode={mode}
-                />
+                /></ChatCardExpansionProvider>
             ))}
         </div>
     )
@@ -245,6 +235,7 @@ function TraceChildRow({ child, metadata, expanded, onToggle, mode }: TraceChild
                     type="button"
                     className="flex items-center gap-2 text-left text-xs text-[var(--app-hint)] hover:text-[var(--app-fg)] transition-colors disabled:pointer-events-none"
                     onClick={onToggle}
+                    aria-expanded={expanded}
                     disabled={!onToggle}
                 >
                     {chevron}
@@ -267,6 +258,7 @@ function TraceChildRow({ child, metadata, expanded, onToggle, mode }: TraceChild
                     type="button"
                     className="flex items-center gap-2 text-left text-xs text-[var(--app-hint)] hover:text-[var(--app-fg)] transition-colors disabled:pointer-events-none"
                     onClick={onToggle}
+                    aria-expanded={expanded}
                     disabled={!onToggle}
                 >
                     {chevron}
@@ -310,6 +302,7 @@ function TraceChildRow({ child, metadata, expanded, onToggle, mode }: TraceChild
                 type="button"
                 className="flex items-center gap-2 text-left text-xs text-[var(--app-hint)] hover:text-[var(--app-fg)] transition-colors disabled:pointer-events-none"
                 onClick={onToggle}
+                aria-expanded={expanded}
                 disabled={!onToggle}
             >
                 {chevron}
@@ -324,14 +317,14 @@ function TraceChildRow({ child, metadata, expanded, onToggle, mode }: TraceChild
                     <div>
                         <div className="mb-1 text-xs font-medium text-[var(--app-hint)]">{t('tool.input')}</div>
                         {FullInputView ? (
-                            <FullInputView block={child} metadata={metadata} />
+                            <FullInputView block={child} metadata={metadata} presentation="trace" />
                         ) : (
                             <CodeBlock code={safeStringify(child.tool.input)} language="json" />
                         )}
                     </div>
                     <div>
                         <div className="mb-1 text-xs font-medium text-[var(--app-hint)]">{t('tool.result')}</div>
-                        <ResultView block={child} metadata={metadata} />
+                        <ResultView block={child} metadata={metadata} presentation="trace" />
                     </div>
                 </div>
             )}

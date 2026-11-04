@@ -1,53 +1,25 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { getToolTimingDetails, getToolGroupTiming, type ToolTiming } from './toolTiming'
+import { useToolClock } from './useToolClock'
+import { commandPreview } from './commandPreview'
+import { terminalOutput } from './toolResultData'
+import { ToolDisclosureIcon } from './ToolDisclosureIcon'
+import { ToolExecutionDetails } from './ToolExecutionDetails'
+import { ToolCardLabel } from './ToolCardLabel'
+import { ToolCardListItem } from './ToolCardListItem'
+import { useEffect, useMemo, useRef, useState, useId, type ReactNode } from 'react'
 import type { ToolGroupBlock } from '@/chat/toolGroups'
 import type { ToolCallBlock } from '@/chat/types'
 import { getCodexCommandActions, type CodexCommandAction } from '@/chat/codexCommandPresentation'
 import type { SessionMetadataSummary } from '@/types/api'
 import { useHappyChatContext } from '@/components/AssistantChat/context'
-import { getToolTimingDetails, ToolDetailDialogContent, ToolStatusIcon, ToolTimingSummary, toolStatusColorClass } from '@/components/ToolCard/ToolCard'
+import { ChatCardExpansionProvider, useChatCardExpansion } from '@/components/AssistantChat/cardExpansion'
+import { isTerminalToolBlock, ToolExpandedContent, ToolStatusIcon, ToolTimingDetails, toolStatusColorClass } from '@/components/ToolCard/ToolCard'
 import { getToolPresentation } from '@/components/ToolCard/knownTools'
-import { formatGroupedHeaderSubtitle, formatGroupedHeaderTitle, safeGroupedLabelValue } from '@/components/ToolCard/groupedPresentation'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { formatGroupedHeaderTitle, safeGroupedLabelValue } from '@/components/ToolCard/groupedPresentation'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { cn } from '@/lib/utils'
 import { useTranslation } from '@/lib/use-translation'
 import { formatDuration } from '@/chat/presentation'
-
-const TIMING_INTERVAL_MS = 1000
-
-export function getToolGroupTiming(tools: ToolCallBlock[], now: number): {
-    startedAt: number | null
-    completedAt: number | null
-    durationMs: number | null
-    running: boolean
-} {
-    const startedValues = tools
-        .filter((tool) => tool.tool.state !== 'pending')
-        .map((tool) => tool.tool.startedAt ?? tool.tool.createdAt)
-        .filter((value): value is number => Number.isFinite(value))
-    const startedAt = !tools.some(tool => tool.tool.startUnavailable) && startedValues.length > 0
-        ? Math.min(...startedValues) : null
-    const running = tools.some((tool) => tool.tool.state === 'running')
-    const allFinished = tools.length > 0 && tools.every((tool) => tool.tool.state === 'completed' || tool.tool.state === 'error')
-    const completedValues = allFinished
-        ? tools.map((tool) => tool.tool.completedAt).filter((value): value is number => value != null && Number.isFinite(value))
-        : []
-    const completedAt = allFinished && completedValues.length === tools.length ? Math.max(...completedValues) : null
-    const durationEnd = running ? now : completedAt
-    const durationMs = startedAt != null && durationEnd != null && durationEnd >= startedAt
-        ? durationEnd - startedAt
-        : null
-
-    return { startedAt, completedAt, durationMs, running }
-}
-
-function DetailsIcon(props: { open: boolean }) {
-    return (
-        <svg className={cn('h-4 w-4 transition-transform duration-200', props.open ? 'rotate-90' : null)} viewBox="0 0 16 16" fill="none" data-state={props.open ? 'open' : 'closed'}>
-            <path d="M6 3l5 5-5 5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-    )
-}
 
 function SummaryBadge(props: { className: string; text: string }) {
     return (
@@ -103,28 +75,18 @@ function RowLabel(props: { block: ToolCallBlock; metadata: SessionMetadataSummar
         toolName: props.block.tool.name,
         input: props.block.tool.input,
         result: props.block.tool.result,
-        childrenCount: props.block.children.length,
         description: props.block.tool.nativeTitle ?? props.block.tool.description,
         metadata: props.metadata
     }, t), [props.block, props.metadata, t])
 
+    const command = isTerminalToolBlock(props.block) ? commandPreview(props.block.tool.input) : null
     return (
-        <div className="min-w-0 flex-1">
-            <div className="flex min-w-0 items-center gap-2">
-                <div className="flex h-3.5 w-3.5 shrink-0 items-center justify-center text-[var(--app-tool-card-accent)] leading-none">
-                    {presentation.icon}
-                </div>
-                <div className="min-w-0 flex-1">
-                    <div className="truncate whitespace-nowrap text-sm font-medium text-[var(--app-fg)]">
-                        {presentation.title}
-                    </div>
-                    {presentation.subtitle ? (
-                        <div className="truncate whitespace-nowrap font-mono text-xs text-[var(--app-tool-card-subtitle)]">
-                            {presentation.subtitle}
-                        </div>
-                    ) : null}
-                </div>
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+            <div className="flex h-3.5 w-3.5 shrink-0 items-center justify-center text-[var(--app-tool-card-accent)] leading-none">
+                {presentation.icon}
             </div>
+            <ToolCardLabel title={command || presentation.title} subtitle={command ? null : presentation.subtitle}
+                subtitleClassName="text-xs" />
         </div>
     )
 }
@@ -157,34 +119,46 @@ function codexActionLabel(
     return { title: t('toolGroup.friendly.genericCommand'), detail: null }
 }
 
-function CodexExplorationRows(props: {
-    tools: ToolCallBlock[]
-    onSelect: (toolId: string) => void
+type GroupRowProps = { tool: ToolCallBlock; metadata: SessionMetadataSummary | null; timing: ToolTiming }
+
+function ExpandableGroupRow(props: GroupRowProps & {
+    id: string
+    exploration?: boolean
+    header: ReactNode
 }) {
+    const [open, setOpen] = useChatCardExpansion(props.id)
+    const exitCode = isTerminalToolBlock(props.tool) ? terminalOutput(props.tool.tool.result).exitCode : null
+    return <ToolCardListItem data-exploration-row={props.exploration || undefined} data-group-tool-row={!props.exploration || undefined}
+        open={open} onToggle={() => setOpen(value => !value)} header={<>
+            <span className={cn('flex h-5 w-3 shrink-0 items-center justify-center', toolStatusColorClass(props.tool.tool.state))}>
+                <ToolStatusIcon state={props.tool.tool.state} />
+            </span>
+            {props.header}
+            {exitCode != null && exitCode !== 0 ? <span className="inline-flex h-5 shrink-0 items-center text-[10px] text-red-600">exit {exitCode}</span> : null}
+        </>}>
+        <ToolExpandedContent block={props.tool} metadata={props.metadata} timing={props.timing} />
+    </ToolCardListItem>
+}
+
+function CodexExplorationRow(props: GroupRowProps & { action: CodexCommandAction; index: number }) {
     const { t } = useTranslation()
-    return props.tools.flatMap((tool) => (
-        getCodexCommandActions(tool).map((action, index) => {
-            const label = codexActionLabel(action, t)
-            return (
-                <button
-                    key={`${tool.id}:${index}`}
-                    type="button"
-                    className="flex min-w-0 items-start gap-2 rounded-lg px-2 py-1 text-left hover:bg-[var(--app-subtle-bg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-link)]"
-                    onClick={() => props.onSelect(tool.id)}
-                >
-                    <span className="mt-1 text-xs text-[var(--app-hint)]">└</span>
-                    <span className="shrink-0 text-sm font-medium text-[var(--app-tool-card-accent)]">
-                        {label.title}
-                    </span>
-                    {label.detail ? (
-                        <span className="min-w-0 truncate text-sm text-[var(--app-fg)]">
-                            {label.detail}
-                        </span>
-                    ) : null}
-                </button>
-            )
-        })
-    ))
+    const label = codexActionLabel(props.action, t)
+    return <ExpandableGroupRow {...props} id={`action:${props.tool.id}:${props.index}`} exploration header={<>
+        <span className="shrink-0 text-xs font-medium text-[var(--app-fg)]">{label.title}</span>
+        <span className="min-w-0 flex-1 truncate font-mono text-xs text-[var(--app-tool-card-subtitle)]" title={label.detail ?? undefined}>
+            {label.detail}
+        </span>
+    </>} />
+}
+
+function GroupToolRow(props: GroupRowProps) {
+    return <ExpandableGroupRow {...props} id={`tool:${props.tool.id}`} header={<>
+        <RowLabel block={props.tool} metadata={props.metadata} />
+        <div className="flex shrink-0 items-center gap-2">
+            {props.timing.durationMs != null ? <span className="font-mono text-xs text-[var(--app-hint)]">{formatDuration(props.timing.durationMs)}</span> : null}
+            <RowStatusBadge block={props.tool} />
+        </div>
+    </>} />
 }
 
 export function ToolGroupCard(props: {
@@ -193,25 +167,20 @@ export function ToolGroupCard(props: {
 }) {
     const { t } = useTranslation()
     const ctx = useHappyChatContext()
-    const [open, setOpen] = useState(props.block.defaultOpen)
-    const [selectedToolId, setSelectedToolId] = useState<string | null>(null)
+    const contentId = useId()
+    const [open, setOpen] = useChatCardExpansion(`group:${props.block.id}`, props.block.defaultOpen)
     const [isHydratingHistory, setIsHydratingHistory] = useState(false)
     const [historyExhausted, setHistoryExhausted] = useState(false)
-    const [now, setNow] = useState(() => Date.now())
+    const now = useToolClock(props.block.tools.some(tool => tool.tool.state === 'running'))
     const hydrationRunRef = useRef(0)
     const groupTiming = getToolGroupTiming(props.block.tools, now)
 
-    useEffect(() => {
-        if (!groupTiming.running) return
-        setNow(Date.now())
-        const id = setInterval(() => setNow(Date.now()), TIMING_INTERVAL_MS)
-        return () => clearInterval(id)
-    }, [groupTiming.running, groupTiming.startedAt])
+    const timedTools = useMemo(() => props.block.tools.map(tool => ({
+        tool, timing: getToolTimingDetails(tool.tool, now),
+    })), [props.block.tools, now])
 
     useEffect(() => {
         hydrationRunRef.current += 1
-        setOpen(props.block.defaultOpen)
-        setSelectedToolId(null)
         setIsHydratingHistory(false)
         setHistoryExhausted(false)
     }, [props.block.id, props.block.defaultOpen])
@@ -270,172 +239,61 @@ export function ToolGroupCard(props: {
         isHydratingHistory,
     ])
 
-    const selectedTool = useMemo(
-        () => props.block.tools.find((tool) => tool.id === selectedToolId) ?? null,
-        [props.block.tools, selectedToolId]
-    )
-    const selectedPresentation = useMemo(() => {
-        if (!selectedTool) return null
-        return getToolPresentation({
-            toolName: selectedTool.tool.name,
-            input: selectedTool.tool.input,
-            result: selectedTool.tool.result,
-            childrenCount: selectedTool.children.length,
-            description: selectedTool.tool.nativeTitle ?? selectedTool.tool.description,
-            metadata: props.metadata
-        }, t)
-    }, [selectedTool, props.metadata, t])
-
-    const primaryTitle = formatGroupedHeaderTitle(props.block, t)
-    const subtitle = props.block.presentationMode === 'codex-exploration'
-        ? null
-        : formatGroupedHeaderSubtitle(props.block, t) ?? formatActionSummary(props.block, t)
-    const summaryBadgeText = props.block.presentationMode === 'codex-exploration'
-        ? null
-        : subtitle ?? t('toolGroup.toolCount', { n: props.block.tools.length })
-    const mobileSummaryBadgeText = summaryBadgeText
-        ? t('toolGroup.mobileToolCount', { n: props.block.tools.length })
-        : null
-    const fileCount = props.block.summary.fileTargets.length
+    const title = formatGroupedHeaderTitle(props.block, t)
+    const actionSummary = formatActionSummary(props.block, t)
+    const primaryTitle = title === t('toolGroup.friendly.runCommands') && actionSummary ? actionSummary : title
+    const exploration = props.block.presentationMode === 'codex-exploration'
+    const groupState = props.block.summary.errorCount > 0 ? 'error'
+        : groupTiming.running ? 'running' : props.block.summary.pendingCount > 0 ? 'pending' : 'completed'
+    const showCount = primaryTitle !== actionSummary && props.block.presentationMode !== 'codex-exploration'
 
     return (
-        <Card className="overflow-hidden rounded-[20px] bg-[var(--app-tool-group-bg)] shadow-none">
-            <CardHeader
-                className={cn('space-y-0 px-3 pt-2', subtitle ? 'pb-2' : 'pb-3')}
-                data-testid="tool-group-card-header"
-            >
-                <button
-                    type="button"
-                    onClick={() => setOpen((value) => !value)}
-                    className="w-full text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-link)]"
-                    aria-expanded={open}
-                >
-                    <div className="flex items-center justify-between gap-3">
-                        <div className="min-w-0 flex flex-1 flex-col gap-1">
-                            <div className="min-w-0 flex items-center gap-2">
-                                <div className="shrink-0 flex h-3.5 w-3.5 items-center justify-center text-[var(--app-tool-card-accent)] leading-none">
-                                    <DetailsIcon open={open} />
-                                </div>
-                                <CardTitle className="min-w-0 truncate whitespace-nowrap text-sm font-medium leading-tight text-[var(--app-fg)]">
-                                    {primaryTitle}
-                                </CardTitle>
-                            </div>
-                        </div>
-
-                        <div className="flex shrink-0 items-center gap-2 self-center text-[var(--app-hint)]">
-                            <ToolTimingSummary
-                                startedAt={groupTiming.startedAt}
-                                completedAt={groupTiming.completedAt}
-                                durationMs={groupTiming.durationMs}
-                            />
-                            {groupTiming.running ? (
-                                <span className={toolStatusColorClass('running')} aria-label={t('toolGroup.rowStatus.running')}>
-                                    <ToolStatusIcon state="running" />
-                                </span>
-                            ) : null}
-                            {summaryBadgeText ? (
-                                <>
-                                    <SummaryBadge
-                                        className="hidden bg-[var(--app-subtle-bg)] text-xs font-normal text-[var(--app-hint)] sm:inline-flex"
-                                        text={summaryBadgeText}
-                                    />
-                                    {mobileSummaryBadgeText ? (
-                                        <SummaryBadge
-                                            className="inline-flex bg-[var(--app-subtle-bg)] text-xs font-normal text-[var(--app-hint)] sm:hidden"
-                                            text={mobileSummaryBadgeText}
-                                        />
-                                    ) : null}
-                                </>
-                            ) : null}
-                            {props.block.summary.runningCount > 0 ? (
-                                <SummaryBadge
-                                    className="bg-sky-500/10 text-sky-600"
-                                    text={t('toolGroup.badge.running', { n: props.block.summary.runningCount })}
-                                />
-                            ) : null}
-                            {props.block.summary.pendingCount > 0 ? (
-                                <SummaryBadge
-                                    className="bg-amber-500/10 text-amber-700"
-                                    text={t('toolGroup.badge.pending', { n: props.block.summary.pendingCount })}
-                                />
-                            ) : null}
-                            {props.block.summary.errorCount > 0 ? (
-                                <SummaryBadge
-                                    className="bg-red-500/10 text-red-600"
-                                    text={t('toolGroup.badge.error', { n: props.block.summary.errorCount })}
-                                />
-                            ) : null}
-                            {fileCount > 0 ? (
-                                <SummaryBadge
-                                    className="bg-[var(--app-subtle-bg)] text-[var(--app-hint)]"
-                                    text={t('toolGroup.badge.fileTargets', { n: fileCount })}
-                                />
-                            ) : null}
-                        </div>
-                    </div>
+        <Card data-tool-card className="min-w-0 overflow-hidden rounded-lg border border-[var(--app-border)] bg-[color-mix(in_srgb,var(--app-tool-group-bg)_20%,var(--app-bg))] shadow-none">
+            <CardHeader className="space-y-0 px-3 py-2" data-testid="tool-group-card-header">
+                <button type="button" onClick={() => setOpen(value => !value)}
+                    className="flex w-full items-center gap-2.5 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-link)]"
+                    aria-expanded={open} aria-controls={contentId}>
+                    <span className={cn('shrink-0', toolStatusColorClass(groupState))} aria-label={groupState === 'completed' ? undefined : t(`toolGroup.rowStatus.${groupState}`)}>
+                        <ToolStatusIcon state={groupState} />
+                    </span>
+                    <CardTitle className="min-w-0 flex-1 truncate text-sm font-medium leading-5 text-[var(--app-fg)]" title={primaryTitle}>
+                        {primaryTitle}
+                    </CardTitle>
+                    {showCount ? <span className="shrink-0 text-xs text-[var(--app-hint)]">{t('toolGroup.toolCount', { n: props.block.tools.length })}</span> : null}
+                    {props.block.summary.pendingCount > 0 ? <span className="shrink-0 text-xs text-amber-600">{t('toolGroup.badge.pending', { n: props.block.summary.pendingCount })}</span> : null}
+                    {props.block.summary.errorCount > 0 ? <span className="shrink-0 text-xs text-red-600">{t('toolGroup.badge.error', { n: props.block.summary.errorCount })}</span> : null}
+                    {groupTiming.durationMs !== null ? <span className="shrink-0 text-xs tabular-nums text-[var(--app-hint)]">{formatDuration(groupTiming.durationMs)}</span> : null}
+                    <span className="flex h-5 w-5 shrink-0 items-center justify-center text-[var(--app-hint)]"><ToolDisclosureIcon open={open} /></span>
                 </button>
             </CardHeader>
 
             {open ? (
-                <CardContent className="px-3 pb-3 pt-1">
-                    <div className="flex flex-col gap-2">
-                        {props.block.presentationMode === 'codex-exploration' ? (
-                            <CodexExplorationRows tools={props.block.tools} onSelect={setSelectedToolId} />
-                        ) : props.block.tools.map((tool) => {
-                            const timing = getToolTimingDetails(tool.tool, now)
-                            return (
-                                <button
-                                    key={tool.id}
-                                    type="button"
-                                    className="flex items-center gap-3 rounded-[16px] border border-[var(--app-border)] bg-[var(--app-bg)] px-3 py-2 text-left transition-colors hover:bg-[var(--app-subtle-bg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-link)]"
-                                    onClick={() => setSelectedToolId(tool.id)}
-                                >
-                                    <span className={cn('shrink-0', toolStatusColorClass(tool.tool.state))}>
-                                        <ToolStatusIcon state={tool.tool.state} />
-                                    </span>
-                                    <RowLabel block={tool} metadata={props.metadata} />
-                                    <div className="flex shrink-0 items-center gap-2">
-                                        {timing.durationMs != null ? (
-                                            <span className="font-mono text-xs text-[var(--app-hint)]">
-                                                {formatDuration(timing.durationMs)}
-                                            </span>
-                                        ) : null}
-                                        <RowStatusBadge block={tool} />
-                                    </div>
-                                </button>
-                            )
-                        })}
+                <ChatCardExpansionProvider key={props.block.id}>
+                <CardContent id={contentId} className="p-0">
+                    <div className="flex min-w-0 flex-col">
+                        {exploration ? timedTools.flatMap(({ tool, timing }) => getCodexCommandActions(tool).map((action, index) => (
+                            <CodexExplorationRow key={`${tool.id}:${index}`} tool={tool} action={action} index={index} metadata={props.metadata} timing={timing} />
+                        ))) : timedTools.map(({ tool, timing }) => (
+                            <GroupToolRow key={tool.id} tool={tool} metadata={props.metadata} timing={timing} />
+                        ))}
                     </div>
 
+                    <ToolExecutionDetails>
+                        <div className="pt-2"><ToolTimingDetails timing={groupTiming} /></div>
+                    </ToolExecutionDetails>
                     {isHydratingHistory ? (
-                        <div className="mt-3 text-xs text-[var(--app-hint)]">
+                        <div className="p-3 text-xs text-[var(--app-hint)]">
                             {t('toolGroup.loadingOlderHistory')}
                         </div>
                     ) : null}
                     {!isHydratingHistory && historyExhausted && props.block.needsOlderHistory ? (
-                        <div className="mt-3 text-xs text-[var(--app-hint)]">
+                        <div className="p-3 text-xs text-[var(--app-hint)]">
                             {t('toolGroup.historyUnavailable')}
                         </div>
                     ) : null}
                 </CardContent>
+                </ChatCardExpansionProvider>
             ) : null}
-
-            <Dialog open={selectedTool !== null} onOpenChange={(nextOpen) => {
-                if (!nextOpen) {
-                    setSelectedToolId(null)
-                }
-            }}>
-                <DialogContent className="max-w-2xl" closeButtonClassName="top-2" aria-describedby={undefined}>
-                    {selectedTool && selectedPresentation ? (
-                        <>
-                            <DialogHeader className="text-left">
-                                <DialogTitle>{selectedPresentation.title}</DialogTitle>
-                            </DialogHeader>
-                            <ToolDetailDialogContent block={selectedTool} metadata={props.metadata} />
-                        </>
-                    ) : null}
-                </DialogContent>
-            </Dialog>
         </Card>
     )
 }

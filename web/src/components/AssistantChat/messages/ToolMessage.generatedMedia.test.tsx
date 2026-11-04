@@ -9,6 +9,7 @@ import type { HappyChatContextValue } from '@/components/AssistantChat/context'
 function renderCard(options: {
     mimeType: string | null
     locale?: 'en' | 'zh-CN'
+    mode?: 'compact' | 'detailed'
     getGeneratedImageBlob?: ReturnType<typeof vi.fn>
 }) {
     if (options.locale) {
@@ -23,7 +24,7 @@ function renderCard(options: {
         api,
         sessionId: 'session-1',
         metadata: null,
-        terminalToolDisplayMode: 'compact',
+        terminalToolDisplayMode: options.mode ?? 'compact',
         showSessionSummaryInChat: false,
         disabled: false,
         onRefresh: () => {},
@@ -58,14 +59,41 @@ describe('GeneratedImageCard video fetch', () => {
     it('labels displayed images in English without implying AI generation', () => {
         renderCard({ mimeType: 'image/png', locale: 'en' })
 
-        expect(screen.getByText('Displayed image: clip.mp4')).toBeInTheDocument()
+        expect(screen.getByRole('button', { name: 'Displayed image: clip.mp4' })).toBeInTheDocument()
+        expect(screen.getByRole('heading', { name: 'Displayed image' })).toBeInTheDocument()
+        expect(screen.getByText('clip.mp4')).toBeInTheDocument()
         expect(screen.queryByText(/Generated image/)).not.toBeInTheDocument()
+    })
+
+    it('expands the full image inline and collapses without a modal', async () => {
+        renderCard({ mimeType: 'image/png', locale: 'en' })
+        const toggle = screen.getByRole('button', { name: 'Displayed image: clip.mp4' })
+        expect(toggle).toHaveAttribute('aria-expanded', 'false')
+        expect(toggle.closest('[data-tool-card]')).toBeInTheDocument()
+        expect(screen.queryByRole('img')).toBeNull()
+        fireEvent.click(toggle)
+        const image = await screen.findByRole('img', { name: 'clip.mp4' })
+        expect(image).toBeVisible()
+        expect(toggle).toHaveAttribute('aria-expanded', 'true')
+        fireEvent.click(image)
+        expect(screen.queryByRole('dialog')).toBeNull()
+        expect(screen.getByRole('link', { name: 'Download file' })).toHaveAttribute('download', 'clip.mp4')
+        fireEvent.click(toggle)
+        expect(toggle).toHaveAttribute('aria-expanded', 'false')
+        expect(screen.queryByRole('img')).toBeNull()
+    })
+
+    it('starts the image expanded in Detailed mode', async () => {
+        renderCard({ mimeType: 'image/png', mode: 'detailed', locale: 'en' })
+        expect(screen.getByRole('button', { name: 'Displayed image: clip.mp4' })).toHaveAttribute('aria-expanded', 'true')
+        expect(await screen.findByRole('img', { name: 'clip.mp4' })).toBeVisible()
     })
 
     it('localizes the displayed image label in Chinese', () => {
         renderCard({ mimeType: 'image/png', locale: 'zh-CN' })
 
-        expect(screen.getByText('展示图片：clip.mp4')).toBeInTheDocument()
+        expect(screen.getByRole('button', { name: '展示图片：clip.mp4' })).toBeInTheDocument()
+        expect(screen.getByRole('heading', { name: '展示图片' })).toBeInTheDocument()
         expect(screen.queryByText(/Generated image/)).not.toBeInTheDocument()
     })
 

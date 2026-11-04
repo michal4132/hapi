@@ -815,6 +815,9 @@ describe('AppServerEventConverter', () => {
                 item: { type: 'fileChange', id: 'patch-1', changes }
             });
             expect(events).toEqual([{ type: 'patch_apply_begin', call_id: 'patch-1', changes }]);
+            expect(converter.handleNotification('item/completed', {
+                item: { type: 'fileChange', id: 'patch-1', status: 'completed' }
+            })).toEqual([{ type: 'patch_apply_end', call_id: 'patch-1', changes, success: true }]);
         }
     });
 

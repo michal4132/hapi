@@ -24,7 +24,6 @@ describe('formatTerminalCommandTitle', () => {
             toolName,
             input: { command: 'git status --short' },
             result: null,
-            childrenCount: 0,
             description: null,
             metadata: null,
         })
@@ -38,7 +37,6 @@ describe('formatTerminalCommandTitle', () => {
             toolName: 'Bash',
             input: { command: 'git status --short' },
             result: null,
-            childrenCount: 0,
             description: 'Inspect repository status',
             metadata: null,
         })
@@ -51,12 +49,23 @@ describe('formatTerminalCommandTitle', () => {
             toolName: 'run_shell_command',
             input: { command: 'ls -la /tmp' },
             result: null,
-            childrenCount: 0,
             description: 'ls -la /tmp',
             metadata: null,
         })
 
         expect(presentation.title).toBe('ls')
+    })
+
+    it.each(['description', 'explanation'])('uses the action %s supplied in terminal input', (field) => {
+        const presentation = getToolPresentation({
+            toolName: 'Bash',
+            input: { command: 'git status --short', [field]: 'Inspect repository status' },
+            result: null,
+            description: null,
+            metadata: null,
+        })
+
+        expect(presentation.title).toBe('Inspect repository status')
     })
 })
 
@@ -66,7 +75,6 @@ describe('getToolPresentation — unknown tool semantic title + subtitle dedup',
             toolName: 'cat /tmp/hello.txt',
             input: { command: 'cat /tmp/hello.txt' },
             result: null,
-            childrenCount: 0,
             description: null,
             metadata: null,
         })
@@ -82,7 +90,6 @@ describe('getToolPresentation — unknown tool semantic title + subtitle dedup',
             toolName: 'README.md',
             input: { file_path: 'README.md' },
             result: null,
-            childrenCount: 0,
             description: null,
             metadata: null,
         })
@@ -96,7 +103,6 @@ describe('getToolPresentation — unknown tool semantic title + subtitle dedup',
             toolName: '*.ts',
             input: { pattern: '*.ts' },
             result: null,
-            childrenCount: 0,
             description: null,
             metadata: null,
         })
@@ -110,7 +116,6 @@ describe('getToolPresentation — unknown tool semantic title + subtitle dedup',
             toolName: 'run_shell_command',
             input: { command: 'ls -la /tmp' },
             result: null,
-            childrenCount: 0,
             description: null,
             metadata: null,
         })
@@ -124,7 +129,6 @@ describe('getToolPresentation — unknown tool semantic title + subtitle dedup',
             toolName: 'Tool',
             input: { name: 'Tool 1' },
             result: null,
-            childrenCount: 0,
             description: null,
             metadata: null,
         })
@@ -140,7 +144,6 @@ describe('getToolPresentation — unknown tool semantic title + subtitle dedup',
             toolName: 'mystery_tool',
             input: { foo: 'bar' },
             result: null,
-            childrenCount: 0,
             description: null,
             metadata: null,
         })
@@ -161,7 +164,6 @@ describe('getToolPresentation — Codex agent tools', () => {
                 reasoning_effort: 'medium'
             },
             result: null,
-            childrenCount: 0,
             description: null,
             metadata: null,
         })
@@ -169,7 +171,6 @@ describe('getToolPresentation — Codex agent tools', () => {
         expect(presentation.title).toBe('Agent: 检查 Hub Web README')
         expect(presentation.title).not.toContain('agent-1234567890')
         expect(presentation.subtitle).toBe('effort medium · Reading file: README.md')
-        expect(presentation.minimal).toBe(true)
     })
 
     it('shows Codex auto-selected effort on CodexAgent cards even before activity is available', () => {
@@ -180,7 +181,6 @@ describe('getToolPresentation — Codex agent tools', () => {
                 reasoning_effort: 'low'
             },
             result: null,
-            childrenCount: 0,
             description: null,
             metadata: null,
         })
@@ -199,7 +199,6 @@ describe('getToolPresentation — Codex agent tools', () => {
                 reasoning_effort: 'low'
             },
             result: null,
-            childrenCount: 0,
             description: null,
             metadata: null,
         })
@@ -215,7 +214,6 @@ describe('getToolPresentation — Codex agent tools', () => {
                 message: 'Fix the reducer for live agent cards.\nDo not revert other changes.'
             },
             result: null,
-            childrenCount: 0,
             description: null,
             metadata: null,
         })
@@ -232,14 +230,12 @@ describe('getToolPresentation — Codex agent tools', () => {
                 message: 'Implement the parser'
             },
             result: '{"agent_id":"agent-123","nickname":"Raman"}',
-            childrenCount: 0,
             description: null,
             metadata: null,
         })
 
         expect(presentation.title).toBe('Spawn worker agent')
         expect(presentation.subtitle).toBe('Launched Raman (agent-123)')
-        expect(presentation.minimal).toBe(true)
     })
 
     it('summarizes wait_agent status counts', () => {
@@ -250,14 +246,12 @@ describe('getToolPresentation — Codex agent tools', () => {
                 timeout_ms: 30000
             },
             result: '{"status":{"a":{"completed":"done"},"b":{"failed":"boom"}},"timed_out":false}',
-            childrenCount: 0,
             description: null,
             metadata: null,
         })
 
         expect(presentation.title).toBe('Wait for 2 agents')
         expect(presentation.subtitle).toBe('1 completed, 1 non-completed')
-        expect(presentation.minimal).toBe(true)
     })
 
     it('does not expose close_agent previous output in the collapsed subtitle', () => {
@@ -267,7 +261,6 @@ describe('getToolPresentation — Codex agent tools', () => {
                 target: 'agent-123'
             },
             result: '{"previous_status":{"completed":"hidden child output"}}',
-            childrenCount: 0,
             description: null,
             metadata: null,
         })
@@ -275,7 +268,6 @@ describe('getToolPresentation — Codex agent tools', () => {
         expect(presentation.title).toBe('Close agent')
         expect(presentation.subtitle).toBe('Closed (completed)')
         expect(presentation.subtitle).not.toContain('hidden child output')
-        expect(presentation.minimal).toBe(true)
     })
 
     it('presents MultiAgent V2 messaging tools by intent', () => {
@@ -283,7 +275,6 @@ describe('getToolPresentation — Codex agent tools', () => {
             toolName: 'send_message',
             input: { target: '/root/review', message: 'Status?' },
             result: '',
-            childrenCount: 0,
             description: null,
             metadata: null,
         })
@@ -291,13 +282,12 @@ describe('getToolPresentation — Codex agent tools', () => {
             toolName: 'followup_task',
             input: { target: '/root/review', message: 'Run tests' },
             result: '',
-            childrenCount: 0,
             description: null,
             metadata: null,
         })
 
-        expect(message).toMatchObject({ title: 'Message agent', subtitle: '/root/review', minimal: true })
-        expect(followup).toMatchObject({ title: 'Follow up agent', subtitle: '/root/review', minimal: true })
+        expect(message).toMatchObject({ title: 'Message agent', subtitle: '/root/review' })
+        expect(followup).toMatchObject({ title: 'Follow up agent', subtitle: '/root/review' })
     })
 
     it('summarizes list_agents and interrupt_agent results', () => {
@@ -310,7 +300,6 @@ describe('getToolPresentation — Codex agent tools', () => {
                     { agent_name: '/root/b', agent_status: { completed: 'done' } }
                 ]
             }),
-            childrenCount: 0,
             description: null,
             metadata: null,
         })
@@ -318,7 +307,6 @@ describe('getToolPresentation — Codex agent tools', () => {
             toolName: 'interrupt_agent',
             input: { target: '/root/a' },
             result: '{"previous_status":"running"}',
-            childrenCount: 0,
             description: null,
             metadata: null,
         })
@@ -332,7 +320,6 @@ describe('getToolPresentation — Codex agent tools', () => {
             toolName: 'spawn_agent',
             input: { task_name: 'review' },
             result: JSON.stringify({ task_name: '/root/review', nickname: 'Reviewer' }),
-            childrenCount: 0,
             description: null,
             metadata: null,
         })
@@ -340,7 +327,6 @@ describe('getToolPresentation — Codex agent tools', () => {
             toolName: 'wait_agent',
             input: { timeout_ms: 1000 },
             result: JSON.stringify({ message: 'Wait completed.', timed_out: false }),
-            childrenCount: 0,
             description: null,
             metadata: null,
         })
@@ -350,7 +336,6 @@ describe('getToolPresentation — Codex agent tools', () => {
             result: JSON.stringify({
                 agents: [{ agent_name: '/root/review', agent_status: { errored: 'test failed' } }]
             }),
-            childrenCount: 0,
             description: null,
             metadata: null,
         })
@@ -367,7 +352,6 @@ describe('getToolPresentation — native titles', () => {
             toolName: 'bash',
             input: { command: 'bun test' },
             result: null,
-            childrenCount: 0,
             description: 'Run project tests',
             metadata: null,
         })
@@ -381,7 +365,6 @@ describe('getToolPresentation — native titles', () => {
             toolName: 'Bash',
             input: { command: 'bun test' },
             result: null,
-            childrenCount: 0,
             description: null,
             metadata: null,
         })
@@ -396,7 +379,6 @@ describe('getToolPresentation — native titles', () => {
             toolName: 'read',
             input: { filePath: 'src/a.ts' },
             result: null,
-            childrenCount: 0,
             description: null,
             metadata: null,
         })
@@ -419,7 +401,6 @@ describe('getToolPresentation — OpenCode lowercase aliases', () => {
             toolName: 'bash',
             input: { command: 'ls -la /tmp', description: 'List files in /tmp' },
             result: null,
-            childrenCount: 0,
             // OpenCode v2 echoes the tool id as the ACP title (nativeTitle).
             description: 'bash',
             metadata: null,
@@ -428,7 +409,6 @@ describe('getToolPresentation — OpenCode lowercase aliases', () => {
         // input.description wins over a description that merely repeats the tool name.
         expect(presentation.title).toBe('List files in /tmp')
         expect(presentation.subtitle).toBe('ls -la /tmp')
-        expect(presentation.minimal).toBe(true)
         expectNotGenericWrench(presentation)
     })
 
@@ -437,7 +417,6 @@ describe('getToolPresentation — OpenCode lowercase aliases', () => {
             toolName: 'bash',
             input: { command: 'bun test' },
             result: null,
-            childrenCount: 0,
             description: 'bash',
             metadata: null,
         })
@@ -451,7 +430,6 @@ describe('getToolPresentation — OpenCode lowercase aliases', () => {
             toolName: 'bash',
             input: { command: 'grep -rn "x" src | head -8' },
             result: null,
-            childrenCount: 0,
             // OpenCode running updates carry the raw command as the ACP title.
             description: 'grep -rn "x" src | head -8',
             metadata: null,
@@ -469,14 +447,12 @@ describe('getToolPresentation — OpenCode lowercase aliases', () => {
             toolName: 'ls',
             input: { command: 'ls', description: 'List demo files', cwd: '/workspace/demo-repo' },
             result: null,
-            childrenCount: 0,
             description: 'ls',
             metadata: null,
         })
 
         expect(presentation.title).toBe('List demo files')
         expect(presentation.subtitle).toBe('ls')
-        expect(presentation.minimal).toBe(true)
         expectNotGenericWrench(presentation)
     })
 
@@ -485,7 +461,6 @@ describe('getToolPresentation — OpenCode lowercase aliases', () => {
             toolName: 'bun test',
             input: { command: 'bun test' },
             result: null,
-            childrenCount: 0,
             description: 'bun test',
             metadata: null,
         })
@@ -499,7 +474,6 @@ describe('getToolPresentation — OpenCode lowercase aliases', () => {
             toolName: 'bash',
             input: { command: 'bun test' },
             result: null,
-            childrenCount: 0,
             description: 'Run project tests',
             metadata: null,
         })
@@ -512,7 +486,6 @@ describe('getToolPresentation — OpenCode lowercase aliases', () => {
             toolName: 'webfetch',
             input: { url: 'https://example.com/docs' },
             result: null,
-            childrenCount: 0,
             description: 'webfetch',
             metadata: null,
         })
@@ -524,13 +497,13 @@ describe('getToolPresentation — OpenCode lowercase aliases', () => {
 
     it('maps glob, grep and list to their search presentations', () => {
         const glob = getToolPresentation({
-            toolName: 'glob', input: { pattern: '*.ts' }, result: null, childrenCount: 0, description: 'glob', metadata: null,
+            toolName: 'glob', input: { pattern: '*.ts' }, result: null, description: 'glob', metadata: null,
         })
         const grep = getToolPresentation({
-            toolName: 'grep', input: { pattern: 'authToken' }, result: null, childrenCount: 0, description: 'grep', metadata: null,
+            toolName: 'grep', input: { pattern: 'authToken' }, result: null, description: 'grep', metadata: null,
         })
         const list = getToolPresentation({
-            toolName: 'list', input: { path: 'web/src' }, result: null, childrenCount: 0, description: 'list', metadata: null,
+            toolName: 'list', input: { path: 'web/src' }, result: null, description: 'list', metadata: null,
         })
 
         expect(glob.title).toBe('*.ts')
@@ -543,10 +516,10 @@ describe('getToolPresentation — OpenCode lowercase aliases', () => {
 
     it('maps write and edit to the file mutation presentations', () => {
         const write = getToolPresentation({
-            toolName: 'write', input: { file_path: 'src/a.ts', content: 'export {}' }, result: null, childrenCount: 0, description: 'write', metadata: null,
+            toolName: 'write', input: { file_path: 'src/a.ts', content: 'export {}' }, result: null, description: 'write', metadata: null,
         })
         const edit = getToolPresentation({
-            toolName: 'edit', input: { file_path: 'src/a.ts', old_string: 'a', new_string: 'b' }, result: null, childrenCount: 0, description: 'edit', metadata: null,
+            toolName: 'edit', input: { file_path: 'src/a.ts', old_string: 'a', new_string: 'b' }, result: null, description: 'edit', metadata: null,
         })
 
         expect(write.title).toBe('src/a.ts')
@@ -561,7 +534,6 @@ describe('getToolPresentation — OpenCode lowercase aliases', () => {
             toolName: 'task',
             input: { description: 'Explore', prompt: 'find null tool input' },
             result: null,
-            childrenCount: 0,
             description: 'task',
             metadata: null,
         })
@@ -576,7 +548,6 @@ describe('getToolPresentation — OpenCode lowercase aliases', () => {
             toolName: 'bash',
             input: { command: 'grep -rn "x" src | head -8' },
             result: null,
-            childrenCount: 0,
             description: 'grep -rn "x" src | head -8',
             metadata: null,
         }, (key) => (key === 'tool.semanticTitle.runShell' ? '运行命令' : key))
@@ -597,7 +568,6 @@ describe('getToolPresentation — request_user_input', () => {
                 }]
             },
             result: null,
-            childrenCount: 0,
             description: null,
             metadata: null,
         })
@@ -617,7 +587,6 @@ describe('getToolPresentation — request_user_input', () => {
                 }]
             },
             result: null,
-            childrenCount: 0,
             description: null,
             metadata: null,
         })
@@ -636,7 +605,6 @@ describe('getToolPresentation — request_user_input', () => {
                 }]
             },
             result: null,
-            childrenCount: 0,
             description: null,
             metadata: null,
         })
@@ -655,7 +623,6 @@ describe('getToolPresentation — request_user_input', () => {
                 ]
             },
             result: null,
-            childrenCount: 0,
             description: null,
             metadata: null,
         })
@@ -671,7 +638,6 @@ describe('getToolPresentation — request_user_input', () => {
                 questions: [{ question: 'Deploy to staging now?' }]
             },
             result: null,
-            childrenCount: 0,
             description: null,
             metadata: null,
             pending: true,
@@ -691,7 +657,6 @@ describe('getToolPresentation — request_user_input', () => {
                 ]
             },
             result: null,
-            childrenCount: 0,
             description: null,
             metadata: null,
             pending: true,
@@ -715,7 +680,6 @@ describe('getToolPresentation — CursorAskQuestion', () => {
                 }]
             },
             result: null,
-            childrenCount: 0,
             description: null,
             metadata: null,
         })
@@ -736,7 +700,6 @@ describe('getToolPresentation — CursorAskQuestion', () => {
                 }]
             },
             result: null,
-            childrenCount: 0,
             description: null,
             metadata: null,
             pending: true,
@@ -764,7 +727,6 @@ describe('getToolPresentation — CursorAskQuestion', () => {
                 ]
             },
             result: null,
-            childrenCount: 0,
             description: null,
             metadata: null,
         })
@@ -787,7 +749,6 @@ describe('getToolPresentation — AskUserQuestion pending header', () => {
                 }]
             },
             result: null,
-            childrenCount: 0,
             description: null,
             metadata: null,
             pending: true,
@@ -809,7 +770,6 @@ describe('getToolPresentation — AskUserQuestion pending header', () => {
                 }]
             },
             result: null,
-            childrenCount: 0,
             description: null,
             metadata: null,
         })

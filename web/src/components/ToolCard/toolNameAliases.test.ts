@@ -1,13 +1,23 @@
 import { describe, expect, it } from 'vitest'
 import { resolveToolNameAlias, TOOL_NAME_ALIASES } from './toolNameAliases'
-import { knownTools } from './knownTools'
-import { toolResultViewRegistry } from './views/_results'
+import { getToolPresentation } from './knownTools'
+import { isValidElement } from 'react'
+import { WrenchIcon } from './icons'
+import { getToolResultViewComponent } from './views/_results'
 
 describe('TOOL_NAME_ALIASES', () => {
     it('maps every alias to a registered presentation and result view', () => {
         for (const [alias, canonical] of Object.entries(TOOL_NAME_ALIASES)) {
-            expect(knownTools[canonical], `${alias} -> ${canonical} presentation`).toBeDefined()
-            expect(toolResultViewRegistry[canonical], `${alias} -> ${canonical} result view`).toBeDefined()
+            const presentation = (toolName: string) => getToolPresentation({
+                toolName, input: {}, result: null, description: null, metadata: null
+            })
+            const aliased = presentation(alias)
+            const resolved = presentation(canonical)
+            expect(aliased, `${alias} -> ${canonical} presentation`).toEqual(resolved)
+            expect(isValidElement(resolved.icon) && resolved.icon.type).not.toBe(WrenchIcon)
+            const view = getToolResultViewComponent(alias)
+            expect(view, `${alias} -> ${canonical} result view`).toBe(getToolResultViewComponent(canonical))
+            expect(view).not.toBe(getToolResultViewComponent('unknown_tool'))
         }
     })
 

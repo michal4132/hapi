@@ -6,10 +6,10 @@ import type { ChecklistItem } from '@/components/ToolCard/checklist'
 import { extractTodoChecklist, extractUpdatePlanChecklist } from '@/components/ToolCard/checklist'
 import { basename, resolveDisplayPath } from '@/utils/path'
 import { getInputStringAny, truncate } from '@/lib/toolInputUtils'
-import { codexPatchFiles } from '@/components/ToolCard/codexPatch'
 import { getGoalToolName } from '@/components/ToolCard/goalTools'
 import { parseCursorAskQuestionInput } from '@/components/ToolCard/cursorAskQuestion'
 import { resolveToolNameAlias } from '@/components/ToolCard/toolNameAliases'
+import { codexPatchPaths } from './codexPatch'
 import {
     getCodexAgentActivity,
     getCodexAgentPrompt,
@@ -74,7 +74,7 @@ function getTerminalTitle(opts: ToolOpts): string {
     const command = getTerminalCommand(opts.input)
     // A description that merely repeats the tool name carries no information:
     // ACP titles can be the bare tool id ("bash") or the raw command.
-    const description = getInputStringAny(opts.input, ['description'])
+    const description = getInputStringAny(opts.input, ['description', 'explanation'])
         ?? (opts.description && opts.description !== opts.toolName ? opts.description : null)
     if (description && description !== command) return description
     const formatted = formatTerminalCommandTitle(command)
@@ -88,15 +88,10 @@ function getTerminalSubtitle(opts: ToolOpts): string | null {
     return command === getTerminalTitle(opts) ? null : command
 }
 
-export type ToolPresentation = {
+type ToolPresentation = {
     icon: ReactNode
     title: string
     subtitle: string | null
-    minimal: boolean
-}
-
-function countLines(text: string): number {
-    return text.split('\n').length
 }
 
 function formatChecklistCount(items: ChecklistItem[], noun: string): string | null {
@@ -127,7 +122,6 @@ type ToolOpts = {
     toolName: string
     input: unknown
     result: unknown
-    childrenCount: number
     description: string | null
     metadata: SessionMetadataSummary | null
     // True while the tool's permission is still awaiting the user's reply.
@@ -204,7 +198,6 @@ export const knownTools: Record<string, {
     icon: (opts: ToolOpts) => ReactNode
     title: (opts: ToolOpts) => string
     subtitle?: (opts: ToolOpts) => string | null
-    minimal?: boolean | ((opts: ToolOpts) => boolean)
 }> = {
     create_goal: {
         icon: () => <BulbIcon className={DEFAULT_ICON_CLASS} />,
@@ -226,14 +219,12 @@ export const knownTools: Record<string, {
             const task = getInputStringAny(opts.input, ['task'])
             return task ? `${task} log` : 'Inspecting task log'
         },
-        minimal: true
     },
     // agy async/background task result (SYSTEM_MESSAGE). description carries the
     // "task-NNN · failed (exit 1)" summary derived in normalizeAgent.
     AgyAsyncTask: {
         icon: () => <ClipboardIcon className={DEFAULT_ICON_CLASS} />,
         title: (opts) => opts.description ?? 'Background task',
-        minimal: true
     },
     // agy tool-call parsing error (ERROR_MESSAGE). description carries the short
     // reason ("Invalid tool call"); rendered as an error card (is_error set in
@@ -241,7 +232,6 @@ export const knownTools: Record<string, {
     AgyError: {
         icon: () => <AlertTriangleIcon className={DEFAULT_ICON_CLASS} />,
         title: (opts) => opts.description ?? 'Error',
-        minimal: true
     },
     Task: {
         icon: () => <RocketIcon className={DEFAULT_ICON_CLASS} />,
@@ -256,7 +246,6 @@ export const knownTools: Record<string, {
             const prompt = getInputStringAny(opts.input, ['prompt'])
             return prompt ? truncate(prompt, 120) : null
         },
-        minimal: (opts) => opts.childrenCount === 0
     },
     TeamCreate: {
         icon: () => <UsersIcon className={DEFAULT_ICON_CLASS} />,
@@ -265,12 +254,10 @@ export const knownTools: Record<string, {
             return teamName ? `Team: ${teamName}` : 'Create Team'
         },
         subtitle: (opts) => getInputStringAny(opts.input, ['description']) ?? null,
-        minimal: false
     },
     TeamDelete: {
         icon: () => <UsersIcon className={DEFAULT_ICON_CLASS} />,
         title: () => 'Delete Team',
-        minimal: true
     },
     SendMessage: {
         icon: () => <MessageSquareIcon className={DEFAULT_ICON_CLASS} />,
@@ -286,18 +273,15 @@ export const knownTools: Record<string, {
             const summary = getInputStringAny(opts.input, ['summary'])
             return summary ? truncate(summary, 120) : null
         },
-        minimal: true
     },
     Bash: {
         icon: () => <TerminalIcon className={DEFAULT_ICON_CLASS} />,
         title: getTerminalTitle,
         subtitle: getTerminalSubtitle,
-        minimal: true
     },
     Glob: {
         icon: () => <SearchIcon className={DEFAULT_ICON_CLASS} />,
         title: (opts) => getInputStringAny(opts.input, ['pattern']) ?? 'Search files',
-        minimal: true
     },
     Grep: {
         icon: () => <EyeIcon className={DEFAULT_ICON_CLASS} />,
@@ -305,7 +289,6 @@ export const knownTools: Record<string, {
             const pattern = getInputStringAny(opts.input, ['pattern'])
             return pattern ? `grep(pattern: ${pattern})` : 'Search content'
         },
-        minimal: true
     },
     LS: {
         icon: () => <SearchIcon className={DEFAULT_ICON_CLASS} />,
@@ -313,7 +296,6 @@ export const knownTools: Record<string, {
             const path = getInputStringAny(opts.input, ['path'])
             return path ? resolveDisplayPath(path, opts.metadata) : 'List files'
         },
-        minimal: true
     },
     CodexBash: {
         icon: (opts) => {
@@ -335,12 +317,6 @@ export const knownTools: Record<string, {
             return getTerminalTitle(opts)
         },
         subtitle: getTerminalSubtitle,
-        minimal: (opts) => {
-            const result = isObject(opts.result) ? opts.result : null
-            const stdout = result && typeof result.stdout === 'string' ? result.stdout.trim() : ''
-            const stderr = result && typeof result.stderr === 'string' ? result.stderr.trim() : ''
-            return stdout.length === 0 && stderr.length === 0
-        }
     },
     CodexPermission: {
         icon: () => <QuestionIcon className={DEFAULT_ICON_CLASS} />,
@@ -349,7 +325,6 @@ export const knownTools: Record<string, {
             return tool ? `Permission: ${tool}` : 'Permission request'
         },
         subtitle: (opts) => getInputStringAny(opts.input, ['message', 'command']) ?? null,
-        minimal: true
     },
     CodexAgent: {
         icon: () => <RocketIcon className={DEFAULT_ICON_CLASS} />,
@@ -367,19 +342,16 @@ export const knownTools: Record<string, {
             if (effort && status) return `${effort} · ${status}`
             return effort ?? status
         },
-        minimal: true
     },
     shell_command: {
         icon: () => <TerminalIcon className={DEFAULT_ICON_CLASS} />,
         title: getTerminalTitle,
         subtitle: getTerminalSubtitle,
-        minimal: true
     },
     run_shell_command: {
         icon: () => <TerminalIcon className={DEFAULT_ICON_CLASS} />,
         title: getTerminalTitle,
         subtitle: getTerminalSubtitle,
-        minimal: true
     },
     Read: {
         icon: () => <EyeIcon className={DEFAULT_ICON_CLASS} />,
@@ -387,7 +359,6 @@ export const knownTools: Record<string, {
             const file = getInputStringAny(opts.input, ['file_path', 'filePath', 'path', 'file'])
             return file ? resolveDisplayPath(file, opts.metadata) : 'Read file'
         },
-        minimal: true
     },
     read: {
         icon: () => <EyeIcon className={DEFAULT_ICON_CLASS} />,
@@ -395,7 +366,6 @@ export const knownTools: Record<string, {
             const file = getInputStringAny(opts.input, ['filePath', 'file_path', 'path', 'file'])
             return file ? resolveDisplayPath(file, opts.metadata) : 'Read file'
         },
-        minimal: true
     },
     Edit: {
         icon: () => <FileDiffIcon className={DEFAULT_ICON_CLASS} />,
@@ -403,7 +373,6 @@ export const knownTools: Record<string, {
             const file = getInputStringAny(opts.input, ['file_path', 'path'])
             return file ? resolveDisplayPath(file, opts.metadata) : 'Edit file'
         },
-        minimal: true
     },
     MultiEdit: {
         icon: () => <FileDiffIcon className={DEFAULT_ICON_CLASS} />,
@@ -415,7 +384,6 @@ export const knownTools: Record<string, {
             const path = resolveDisplayPath(file, opts.metadata)
             return count > 1 ? `${path} (${count} edits)` : path
         },
-        minimal: true
     },
     Write: {
         icon: () => <FileDiffIcon className={DEFAULT_ICON_CLASS} />,
@@ -426,10 +394,9 @@ export const knownTools: Record<string, {
         subtitle: (opts) => {
             const content = getInputStringAny(opts.input, ['content', 'text'])
             if (!content) return null
-            const lines = countLines(content)
+            const lines = content.split('\n').length
             return lines > 1 ? `${lines} lines` : `${content.length} chars`
         },
-        minimal: true
     },
     WebFetch: {
         icon: () => <GlobeIcon className={DEFAULT_ICON_CLASS} />,
@@ -447,7 +414,6 @@ export const knownTools: Record<string, {
             if (!url) return null
             return url
         },
-        minimal: true
     },
     WebSearch: {
         icon: () => <GlobeIcon className={DEFAULT_ICON_CLASS} />,
@@ -456,7 +422,6 @@ export const knownTools: Record<string, {
             const query = getInputStringAny(opts.input, ['query'])
             return query ? truncate(query, 80) : null
         },
-        minimal: true
     },
     NotebookRead: {
         icon: () => <EyeIcon className={DEFAULT_ICON_CLASS} />,
@@ -464,7 +429,6 @@ export const knownTools: Record<string, {
             const path = getInputStringAny(opts.input, ['notebook_path'])
             return path ? resolveDisplayPath(path, opts.metadata) : 'Read notebook'
         },
-        minimal: true
     },
     NotebookEdit: {
         icon: () => <FileDiffIcon className={DEFAULT_ICON_CLASS} />,
@@ -476,19 +440,16 @@ export const knownTools: Record<string, {
             const mode = getInputStringAny(opts.input, ['edit_mode'])
             return mode ? `mode: ${mode}` : null
         },
-        minimal: false
     },
     TodoWrite: {
         icon: () => <BulbIcon className={DEFAULT_ICON_CLASS} />,
         title: () => 'Todo list',
         subtitle: (opts) => formatChecklistCount(extractTodoChecklist(opts.input, opts.result), 'item'),
-        minimal: (opts) => extractTodoChecklist(opts.input, opts.result).length === 0
     },
     update_plan: {
         icon: () => <ClipboardIcon className={DEFAULT_ICON_CLASS} />,
         title: () => 'Plan',
         subtitle: (opts) => formatChecklistCount(extractUpdatePlanChecklist(opts.input, opts.result), 'step'),
-        minimal: (opts) => extractUpdatePlanChecklist(opts.input, opts.result).length === 0
     },
     Skill: {
         icon: () => <PuzzleIcon className={DEFAULT_ICON_CLASS} />,
@@ -496,7 +457,6 @@ export const knownTools: Record<string, {
             const skill = getInputStringAny(opts.input, ['skill'])
             return skill ? `Skill: ${skill}` : 'Skill'
         },
-        minimal: true
     },
     Agent: {
         icon: () => <RocketIcon className={DEFAULT_ICON_CLASS} />,
@@ -511,7 +471,6 @@ export const knownTools: Record<string, {
             const model = getInputStringAny(opts.input, ['subagent_type'])
             return model ?? null
         },
-        minimal: (opts) => opts.childrenCount === 0
     },
     spawn_agent: {
         icon: () => <RocketIcon className={DEFAULT_ICON_CLASS} />,
@@ -525,7 +484,6 @@ export const knownTools: Record<string, {
             const agentType = getCodexAgentType(opts.input)
             return agentType ? `${agentType} agent` : 'Background agent'
         },
-        minimal: true
     },
     send_input: {
         icon: () => <MessageSquareIcon className={DEFAULT_ICON_CLASS} />,
@@ -534,7 +492,6 @@ export const knownTools: Record<string, {
             const targets = getCodexAgentTargets(opts.input)
             return targets.length > 0 ? targets.join(', ') : 'Background message'
         },
-        minimal: true
     },
     send_message: {
         icon: () => <MessageSquareIcon className={DEFAULT_ICON_CLASS} />,
@@ -543,7 +500,6 @@ export const knownTools: Record<string, {
             const targets = getCodexAgentTargets(opts.input)
             return targets.length > 0 ? targets.join(', ') : 'Queued message'
         },
-        minimal: true
     },
     resume_agent: {
         icon: () => <RocketIcon className={DEFAULT_ICON_CLASS} />,
@@ -552,7 +508,6 @@ export const knownTools: Record<string, {
             const targets = getCodexAgentTargets(opts.input)
             return targets.length > 0 ? targets.join(', ') : null
         },
-        minimal: true
     },
     followup_task: {
         icon: () => <MessageSquareIcon className={DEFAULT_ICON_CLASS} />,
@@ -561,7 +516,6 @@ export const knownTools: Record<string, {
             const targets = getCodexAgentTargets(opts.input)
             return targets.length > 0 ? targets.join(', ') : null
         },
-        minimal: true
     },
     wait_agent: {
         icon: () => <RocketIcon className={DEFAULT_ICON_CLASS} />,
@@ -575,7 +529,6 @@ export const knownTools: Record<string, {
             const targets = getCodexAgentTargets(opts.input)
             return targets.length > 0 ? targets.join(', ') : null
         },
-        minimal: true
     },
     close_agent: {
         icon: () => <RocketIcon className={DEFAULT_ICON_CLASS} />,
@@ -586,7 +539,6 @@ export const knownTools: Record<string, {
             const targets = getCodexAgentTargets(opts.input)
             return targets.length > 0 ? targets.join(', ') : null
         },
-        minimal: true
     },
     interrupt_agent: {
         icon: () => <RocketIcon className={DEFAULT_ICON_CLASS} />,
@@ -597,34 +549,27 @@ export const knownTools: Record<string, {
             const targets = getCodexAgentTargets(opts.input)
             return targets.length > 0 ? targets.join(', ') : null
         },
-        minimal: true
     },
     list_agents: {
         icon: () => <UsersIcon className={DEFAULT_ICON_CLASS} />,
         title: () => 'List agents',
         subtitle: (opts) => summarizeCodexAgentResult(opts.toolName, opts.result)
             ?? getInputStringAny(opts.input, ['path_prefix']),
-        minimal: true
     },
     CodexReasoning: {
         icon: () => <BulbIcon className={DEFAULT_ICON_CLASS} />,
         title: (opts) => getInputStringAny(opts.input, ['title']) ?? 'Reasoning',
-        minimal: true
     },
     CodexPatch: {
         icon: () => <FileDiffIcon className={DEFAULT_ICON_CLASS} />,
         title: () => 'Apply changes',
         subtitle: (opts) => {
-            const files = codexPatchFiles(opts.input)
+            const files = codexPatchPaths(opts.input)
             if (files.length === 0) return null
-            const name = basename(resolveDisplayPath(files[0].path, opts.metadata))
+            const display = resolveDisplayPath(files[0], opts.metadata)
+            const name = basename(display)
             return files.length > 1 ? `${name} (+${files.length - 1})` : name
         },
-        minimal: (opts) => {
-            const files = codexPatchFiles(opts.input)
-            const diff = files.map(file => file.diff ?? '').join('\n')
-            return !diff.trim() || diff.length >= 2000 || countLines(diff) >= 50
-        }
     },
     CodexDiff: {
         icon: () => <FileDiffIcon className={DEFAULT_ICON_CLASS} />,
@@ -641,21 +586,14 @@ export const knownTools: Record<string, {
             }
             return null
         },
-        minimal: (opts) => {
-            const unified = getInputStringAny(opts.input, ['unified_diff'])
-            if (!unified) return true
-            return unified.length >= 2000 || countLines(unified) >= 50
-        }
     },
     ExitPlanMode: {
         icon: () => <ClipboardIcon className={DEFAULT_ICON_CLASS} />,
         title: () => 'Plan proposal',
-        minimal: false
     },
     exit_plan_mode: {
         icon: () => <ClipboardIcon className={DEFAULT_ICON_CLASS} />,
         title: () => 'Plan proposal',
-        minimal: false
     },
     AskUserQuestion: askUserQuestionPresentation,
     ask_user_question: askUserQuestionPresentation,
@@ -705,7 +643,6 @@ export const knownTools: Record<string, {
             }
             return header.length > 0 && question.length > 0 ? truncate(question, 120) : null
         },
-        minimal: true
     }
 }
 
@@ -718,7 +655,6 @@ export function getToolPresentation(
             icon: <PuzzleIcon className={DEFAULT_ICON_CLASS} />,
             title: formatMCPTitle(opts.toolName),
             subtitle: null,
-            minimal: true
         }
     }
 
@@ -727,12 +663,10 @@ export function getToolPresentation(
     const goalName = getGoalToolName(canonicalName)
     const known = knownTools[goalName ?? canonicalName]
     if (known) {
-        const minimal = typeof known.minimal === 'function' ? known.minimal(opts) : (known.minimal ?? false)
         return {
             icon: known.icon(opts),
             title: goalName && t ? t(`tool.goal.${goalName}`) : known.title({ ...opts, t }),
             subtitle: known.subtitle ? known.subtitle(opts) : null,
-            minimal
         }
     }
 
@@ -743,7 +677,6 @@ export function getToolPresentation(
             icon: <TerminalIcon className={DEFAULT_ICON_CLASS} />,
             title: getTerminalTitle({ ...opts, t }),
             subtitle: getTerminalSubtitle({ ...opts, t }),
-            minimal: true
         }
     }
 
@@ -775,6 +708,5 @@ export function getToolPresentation(
         icon: <WrenchIcon className={`${DEFAULT_ICON_CLASS} translate-y-px`} />,
         title,
         subtitle: subtitle && subtitle !== title ? truncate(subtitle, 80) : null,
-        minimal: true
     }
 }

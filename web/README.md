@@ -101,6 +101,28 @@ The Hub persists and enforces the lock across clients, restarts, and resume.
 
 ### Chat interface (`src/components/SessionChat.tsx`)
 
+Tool cards expand in the conversation instead of opening detail dialogs. Only one
+tool card, tool group, image, or context summary can be expanded at a time. Opening
+another collapses the previous one without losing a pending question's draft.
+Expansion follows stable card IDs through history updates and resets per session.
+Compact starts commands and file changes collapsed; Detailed initially opens one
+eligible card. The same rule applies inside cards: opening a file diff,
+exploration row, trace, or execution details closes its siblings while
+keeping its ancestors open. Full input/timing details remain available inline.
+Collapsed terminal cards keep the title and command on one line. Expanded
+commands and output stay visible together and expand independently.
+Commands start with a four-line preview; output shows its latest twelve lines,
+also bounded to twelve visible lines when wrapping. Full content expands into the
+main chat scroll, without a nested vertical scrollbar. Expanded output retains
+the user's reading position during streaming. Terminal commands/output and diffs
+have separate saved wrapping preferences, both off by default. Copy controls are
+independent for each section and always include the full available text.
+Questions and plan actions remain directly accessible. File-change counts use the
+actual diff content rather than a fixed preview count.
+Patch cards show recorded per-file diffs inline, all collapsed initially and
+expandable one at a time. Hunk offsets, whitespace display, and full patch
+copying are preserved; unavailable historical diff content is labeled explicitly.
+
 - Message thread with infinite scroll.
 - Concise view (header toggle or `/settings/chat`, per device): shows only user input and each round's final reply (`src/chat/conciseView.ts`). Permission requests, questions, plan proposals, user shell commands, and errors stay visible; the full thread returns while a search target is active.
 - Composer for sending messages.

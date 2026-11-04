@@ -12,7 +12,7 @@ export function WriteView(props: ToolViewProps) {
     if (content === null) return null
     const filePath = getInputStringAny(input, ['file_path', 'path'])
 
-    if (props.surface === 'dialog') {
+    if (props.presentation === 'expanded') {
         return (
             <div className="flex flex-col gap-2">
                 {filePath ? (

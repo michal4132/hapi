@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useId } from 'react'
+import { ChatCardDetails, useChatCardExpansion } from '@/components/AssistantChat/cardExpansion'
 import { MessagePrimitive, useAuiState } from '@assistant-ui/react'
 import { getEventPresentation } from '@/chat/presentation'
 import type { AgentEvent } from '@/chat/types'
@@ -39,18 +40,19 @@ function SystemStatusLine({ icon, text }: { icon: string | null; text: string })
 }
 
 // Compaction summaries are long; keep them collapsed by default and let the
-// chevron reveal the body on demand. Toggle state is intentionally local and
-// non-persistent — revisiting a session collapses the card again.
-export function CompactSummaryCard({ delta, text }: { delta: string | null; text: string }) {
-    const [expanded, setExpanded] = useState(false)
+// chevron reveal the body on demand, sharing expansion with other chat cards.
+export function CompactSummaryCard({ delta, text, messageId }: { delta: string | null; text: string; messageId?: string }) {
+    const contentId = useId()
+    const [expanded, setExpanded] = useChatCardExpansion(`summary:${messageId ?? contentId}`)
     const hasSummary = text.trim().length > 0
     const Header = hasSummary ? 'button' : 'div'
     if (!hasSummary && !delta) return <SystemStatusLine icon="📦" text="Context compacted" />
     return (
-        <div className="mx-auto max-w-[92%] rounded-lg border border-[var(--app-border)] bg-[var(--app-subtle-bg)] px-3 py-2">
+        <div data-chat-card className="mx-auto max-w-[92%] rounded-lg border border-[var(--app-border)] bg-[var(--app-subtle-bg)] px-3 py-2">
             <Header
                 type={hasSummary ? 'button' : undefined}
                 aria-expanded={hasSummary ? expanded : undefined}
+                aria-controls={hasSummary ? contentId : undefined}
                 onClick={hasSummary ? () => setExpanded((v) => !v) : undefined}
                 className="flex w-full items-center gap-1.5 text-left text-xs text-[var(--app-hint)]"
             >
@@ -68,7 +70,7 @@ export function CompactSummaryCard({ delta, text }: { delta: string | null; text
                 </svg> : null}
             </Header>
             {hasSummary && expanded ? (
-                <div className="max-h-96 overflow-y-auto pr-1">
+                <div id={contentId} className="max-h-96 overflow-y-auto pr-1">
                     <MarkdownRenderer standalone content={text} />
                 </div>
             ) : null}
@@ -107,16 +109,16 @@ export function HappySystemMessage() {
     if (goal && goalMessage !== null) {
         return (
             <MessagePrimitive.Root id={getConversationMessageAnchorId(messageId)} className="scroll-mt-4 py-1">
-                <section aria-label={t('session.status.goal')} className="mx-auto max-w-[92%] rounded-[20px] bg-[var(--app-tool-card-bg)] p-3 text-left">
+                <section data-chat-card aria-label={t('session.status.goal')} className="mx-auto max-w-[92%] rounded-[20px] bg-[var(--app-tool-card-bg)] p-3 text-left">
                     <div className="mb-2 flex items-center gap-2 text-sm font-medium text-[var(--app-fg)]">
                         <span>{t('session.status.goal')}</span>
                         <MessageTimestamp className="text-[10px] font-normal text-[var(--app-hint)]" />
                     </div>
-                    <GoalSummary result={goal} surface="inline" />
-                    <details className="mt-3 min-w-0 text-xs text-[var(--app-hint)]">
-                        <summary className="cursor-pointer py-1">{t('tool.goal.raw')}</summary>
+                    <GoalSummary result={goal} />
+                    <ChatCardDetails id={`goal:${messageId}`} title={t('tool.goal.raw')} summaryClassName="cursor-pointer py-1"
+                        className="mt-3 min-w-0 text-xs text-[var(--app-hint)]">
                         <CodeBlock code={goalMessage} language="json" />
-                    </details>
+                    </ChatCardDetails>
                 </section>
             </MessagePrimitive.Root>
         )
@@ -128,7 +130,7 @@ export function HappySystemMessage() {
         const delta = formatTokenDelta(compactSummary)
         return (
             <MessagePrimitive.Root id={getConversationMessageAnchorId(messageId)} className="scroll-mt-4 py-1">
-                <CompactSummaryCard delta={delta} text={text} />
+                <CompactSummaryCard delta={delta} text={text} messageId={messageId} />
             </MessagePrimitive.Root>
         )
     }

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useRef, useState, useId, type CSSProperties } from 'react'
 import type { ToolCallMessagePartProps } from '@assistant-ui/react'
 import type { ChatBlock } from '@/chat/types'
 import type { GeneratedImageBlock, ToolCallBlock } from '@/chat/types'
@@ -10,13 +10,18 @@ import { getEventPresentation } from '@/chat/presentation'
 import { CodeBlock } from '@/components/CodeBlock'
 import { MarkdownRenderer } from '@/components/MarkdownRenderer'
 import { MessageStatusIndicator } from '@/components/AssistantChat/messages/MessageStatusIndicator'
-import { ToolCard } from '@/components/ToolCard/ToolCard'
+import { ToolCard, ToolStatusIcon, toolStatusColorClass } from '@/components/ToolCard/ToolCard'
+import { ToolDisclosureIcon } from '@/components/ToolCard/ToolDisclosureIcon'
+import { ToolCardLabel } from '@/components/ToolCard/ToolCardLabel'
+import { CardHeader } from '@/components/ui/card'
 import { useHappyChatContext } from '@/components/AssistantChat/context'
+import { ChatCardDetails, useChatCardExpansion } from '@/components/AssistantChat/cardExpansion'
 import { CliOutputBlock } from '@/components/CliOutputBlock'
 import { UserBubbleContent, getUserBubbleClassName, shouldShowMessageStatus } from '@/components/AssistantChat/messages/user-bubble'
-import { ImagePreview } from '@/components/ImagePreview'
+import { formatFileSize } from '@/lib/file-metadata'
 import { FileIcon } from '@/components/FileIcon'
 import { useTranslation } from '@/lib/use-translation'
+import { cn } from '@/lib/utils'
 import { inlineMediaLabelKey, isInlineAudioMimeType, isInlineImageMimeType, isInlineVideoMimeType } from '@/lib/generatedInlineMedia'
 
 function isToolCallBlock(value: unknown): value is ToolCallBlock {
@@ -67,6 +72,9 @@ export function computeTinyImageScale(width: number, height: number): number {
 export function GeneratedImageCard(props: { block: GeneratedImageBlock }) {
     const ctx = useHappyChatContext()
     const { t } = useTranslation()
+    const contentId = useId()
+    const [imageExpanded, setImageExpanded] = useChatCardExpansion(`media:${props.block.id}`,
+        isInlineImageMimeType(props.block.mimeType) && ctx.terminalToolDisplayMode === 'detailed')
     const [objectUrl, setObjectUrl] = useState<string | null>(null)
     const [fileSize, setFileSize] = useState<number | undefined>(undefined)
     const [error, setError] = useState<string | null>(null)
@@ -79,6 +87,8 @@ export function GeneratedImageCard(props: { block: GeneratedImageBlock }) {
     const isFile = !isVideo && !isAudio && !isImage
     const mediaLabel = t(inlineMediaLabelKey(props.block.mimeType))
     const mediaHeader = t('media.displayed.header', { label: mediaLabel, fileName: props.block.fileName })
+    const imageState = error ? 'error' : objectUrl ? 'completed' : 'running'
+
     // Non-image media can be tens of MB; wait for explicit user intent before downloading.
     const shouldFetch = isImage || loadMedia
 
@@ -140,14 +150,31 @@ export function GeneratedImageCard(props: { block: GeneratedImageBlock }) {
 
     return (
         <div
-            className="max-w-[92%] rounded-2xl border border-[var(--app-border)] bg-[var(--app-tool-card-bg)] p-3"
+            data-tool-card
+            className="min-w-0 overflow-hidden rounded-lg border border-[var(--app-border)] bg-[color-mix(in_srgb,var(--app-tool-card-bg)_20%,var(--app-bg))]"
             data-hapi-generated-media-id={props.block.imageId}
             data-hapi-generated-media-file-name={props.block.fileName}
             data-hapi-generated-media-loaded={isFile && objectUrl ? 'true' : undefined}
         >
-            <div className="mb-2 min-w-0 truncate text-xs font-medium text-[var(--app-hint)]">
-                {mediaHeader}
-            </div>
+            {isImage ? (
+                <CardHeader className="space-y-0 px-3 py-2">
+                    <button type="button" aria-label={mediaHeader} aria-expanded={imageExpanded} aria-controls={contentId}
+                        onClick={() => setImageExpanded(value => !value)}
+                        className="w-full text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-link)]">
+                        <div className="flex items-center gap-2.5">
+                            <span className={cn('flex h-5 w-3 shrink-0 items-center justify-center', toolStatusColorClass(imageState))}
+                                aria-label={imageState === 'completed' ? undefined : t(`toolGroup.rowStatus.${imageState}`)}>
+                                <ToolStatusIcon state={imageState} />
+                            </span>
+                            <ToolCardLabel title={mediaLabel} subtitle={imageExpanded ? null : props.block.fileName} />
+                            {fileSize !== undefined ? <span className="inline-flex h-5 shrink-0 items-center text-xs tabular-nums text-[var(--app-hint)]">{formatFileSize(fileSize)}</span> : null}
+                            <span className="flex h-5 w-5 shrink-0 items-center justify-center text-[var(--app-hint)]"><ToolDisclosureIcon open={imageExpanded} /></span>
+                        </div>
+                    </button>
+                </CardHeader>
+            ) : <div className="truncate px-3 py-2 text-sm font-medium" title={mediaHeader}>{mediaHeader}</div>}
+            <div id={contentId} hidden={isImage && !imageExpanded} className={cn('border-t border-[var(--app-border)]',
+                isImage ? 'bg-[color-mix(in_srgb,var(--app-subtle-bg)_45%,transparent)] px-3 py-2' : 'p-2')}>
             {objectUrl ? (
                 isVideo ? (
                     <div className="flex min-h-32 min-w-[12rem] items-center justify-center rounded-xl bg-[var(--app-subtle-bg)]">
@@ -176,16 +203,22 @@ export function GeneratedImageCard(props: { block: GeneratedImageBlock }) {
                         <span className="min-w-0 truncate">Download {props.block.fileName}</span>
                     </a>
                 ) : (
-                    <div className="flex min-h-32 min-w-[12rem] items-center justify-center rounded-xl bg-[var(--app-subtle-bg)]">
-                        <ImagePreview
-                            src={objectUrl}
-                            fileName={props.block.fileName}
-                            label={props.block.fileName}
-                            fileSize={fileSize}
-                            buttonClassName="block max-h-[min(28rem,60vh)] max-w-full cursor-zoom-in rounded-xl text-left"
-                            imageClassName="max-h-[min(28rem,60vh)] max-w-full rounded-xl object-contain"
-                            imageStyle={imageStyle}
-                        />
+                    <div className="min-w-0">
+                        <div className="mb-2 flex items-start gap-2 text-[var(--app-hint)]">
+                            <span className="min-w-0 flex-1 truncate font-mono text-xs leading-5" title={props.block.fileName}>{props.block.fileName}</span>
+                            <a href={objectUrl} download={props.block.fileName}
+                                data-hapi-generated-media-download="true" title={t('file.page.download')} aria-label={t('file.page.download')}
+                                className="shrink-0 rounded p-1 hover:text-[var(--app-fg)] focus-visible:ring-2 focus-visible:ring-[var(--app-link)]">
+                                <svg className="h-3.5 w-3.5" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                                    <path d="M8 2v8m-3-3 3 3 3-3M3 11v3h10v-3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                                </svg>
+                            </a>
+                        </div>
+                        <div className="flex min-h-16 items-center justify-center overflow-hidden">
+                            <img src={objectUrl} alt={props.block.fileName}
+                                className="block h-auto max-w-full rounded object-contain"
+                                style={imageStyle} />
+                        </div>
                     </div>
                 )
             ) : error ? (
@@ -204,6 +237,7 @@ export function GeneratedImageCard(props: { block: GeneratedImageBlock }) {
             ) : (
                 <div className="h-48 w-72 max-w-full animate-pulse rounded-xl bg-[var(--app-subtle-bg)]" />
             )}
+            </div>
         </div>
     )
 }
@@ -323,14 +357,12 @@ function HappyNestedBlockList(props: {
                                             </div>
                                         ) : null}
                                         {taskChildren && taskChildren.rest.length > 0 ? (
-                                            <details className="mt-2">
-                                                <summary className="cursor-pointer text-xs text-[var(--app-hint)]">
-                                                    Task details ({taskChildren.rest.length})
-                                                </summary>
+                                            <ChatCardDetails id={`task:${block.id}`} title={`Task details (${taskChildren.rest.length})`}
+                                                className="mt-2" summaryClassName="cursor-pointer text-xs text-[var(--app-hint)]">
                                                 <div className="mt-2 pl-3">
                                                     <HappyNestedBlockList blocks={taskChildren.rest} />
                                                 </div>
-                                            </details>
+                                            </ChatCardDetails>
                                         ) : null}
                                     </>
                                 ) : (
@@ -434,14 +466,12 @@ export function HappyToolMessage(props: ToolCallMessagePartProps) {
                             </div>
                         ) : null}
                         {taskChildren && taskChildren.rest.length > 0 ? (
-                            <details className="mt-2">
-                                <summary className="cursor-pointer text-xs text-[var(--app-hint)]">
-                                    Task details ({taskChildren.rest.length})
-                                </summary>
+                            <ChatCardDetails id={`task:${block.id}`} title={`Task details (${taskChildren.rest.length})`}
+                                className="mt-2" summaryClassName="cursor-pointer text-xs text-[var(--app-hint)]">
                                 <div className="mt-2 pl-3">
                                     <HappyNestedBlockList blocks={taskChildren.rest} />
                                 </div>
-                            </details>
+                            </ChatCardDetails>
                         ) : null}
                     </>
                 ) : (

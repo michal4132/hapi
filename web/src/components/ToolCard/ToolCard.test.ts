@@ -1,5 +1,6 @@
+import { getToolTimingDetails } from './toolTiming'
 import { describe, expect, it } from 'vitest'
-import { formatSubagentModelLabel, getSubagentModel, getToolTimingDetails, isTerminalToolBlock, shouldShowInlineToolCardBody, shouldUseCompactTerminalToolCard } from '@/components/ToolCard/ToolCard'
+import { formatSubagentModelLabel, getSubagentModel, isTerminalToolBlock, toolCardInitiallyExpanded } from '@/components/ToolCard/ToolCard'
 import { getToolGroupActionKind } from '@/chat/toolGroups'
 import type { AgentTextBlock, ChatBlock, ToolCallBlock } from '@/chat/types'
 
@@ -39,32 +40,14 @@ function makeToolCallChild(overrides: Partial<ToolCallBlock> = {}): ToolCallBloc
     }
 }
 
-describe('ToolCard terminal display mode helpers', () => {
-    it('treats terminal-related cards as compact by default', () => {
-        expect(shouldUseCompactTerminalToolCard('Bash', 'compact')).toBe(true)
-        expect(shouldUseCompactTerminalToolCard('CodexBash', 'compact')).toBe(true)
-        expect(shouldUseCompactTerminalToolCard('shell_command', 'compact')).toBe(true)
-        expect(shouldUseCompactTerminalToolCard('run_shell_command', 'compact')).toBe(true)
-        expect(shouldUseCompactTerminalToolCard('Read', 'compact')).toBe(false)
-    })
-
-    it('resolves the OpenCode bash alias for terminal card treatment', () => {
-        // 'bash' is no longer a literal member of TERMINAL_RELATED_TOOL_NAMES;
-        // it reaches the Bash entry through the shared alias resolver.
-        expect(shouldUseCompactTerminalToolCard('bash', 'compact')).toBe(true)
-        expect(shouldShowInlineToolCardBody('bash', true, 'detailed')).toBe(true)
-        expect(shouldShowInlineToolCardBody('bash', true, 'compact')).toBe(false)
-    })
-
-    it('hides inline terminal previews in compact mode', () => {
-        expect(shouldShowInlineToolCardBody('CodexBash', false, 'compact')).toBe(false)
-    })
-
-    it('keeps inline terminal previews in detailed mode', () => {
-        expect(shouldShowInlineToolCardBody('CodexBash', false, 'detailed')).toBe(true)
-        expect(shouldShowInlineToolCardBody('Bash', true, 'detailed')).toBe(true)
-        expect(shouldShowInlineToolCardBody('shell_command', true, 'detailed')).toBe(true)
-        expect(shouldShowInlineToolCardBody('run_shell_command', true, 'detailed')).toBe(true)
+describe('ToolCard initial expansion', () => {
+    it('starts compact tools collapsed while keeping plans readable', () => {
+        expect(toolCardInitiallyExpanded('Bash', 'compact')).toBe(false)
+        expect(toolCardInitiallyExpanded('Edit', 'compact')).toBe(false)
+        expect(toolCardInitiallyExpanded('Bash', 'detailed')).toBe(true)
+        expect(toolCardInitiallyExpanded('bash', 'compact')).toBe(false)
+        expect(toolCardInitiallyExpanded('bash', 'detailed')).toBe(true)
+        expect(toolCardInitiallyExpanded('ExitPlanMode', 'compact')).toBe(true)
     })
 
     it('uses normalized aliases and ACP native kinds for terminal display', () => {
@@ -85,8 +68,6 @@ describe('ToolCard terminal display mode helpers', () => {
         for (const block of [alias, acp]) {
             const isTerminalTool = isTerminalToolBlock(block)
             expect(isTerminalTool).toBe(true)
-            expect(shouldUseCompactTerminalToolCard(block.tool.name, 'compact', isTerminalTool)).toBe(true)
-            expect(shouldShowInlineToolCardBody(block.tool.name, true, 'detailed', isTerminalTool)).toBe(true)
         }
     })
 
@@ -105,19 +86,8 @@ describe('ToolCard terminal display mode helpers', () => {
 
         expect(getToolGroupActionKind(block)).toBe('read')
         expect(isTerminalToolBlock(block)).toBe(true)
-        expect(shouldShowInlineToolCardBody(block.tool.name, true, 'compact', true)).toBe(false)
-        expect(shouldShowInlineToolCardBody(block.tool.name, true, 'detailed', true)).toBe(true)
     })
 
-    it('still hides inline bodies for minimal and Task/Agent subagent cards', () => {
-        expect(shouldShowInlineToolCardBody('Task', false, 'detailed')).toBe(false)
-        expect(shouldShowInlineToolCardBody('Agent', false, 'detailed')).toBe(false)
-        expect(shouldShowInlineToolCardBody('Read', true, 'detailed')).toBe(false)
-        expect(shouldShowInlineToolCardBody('Edit', true, 'detailed')).toBe(false)
-        expect(shouldShowInlineToolCardBody('MultiEdit', true, 'detailed')).toBe(false)
-        expect(shouldShowInlineToolCardBody('Write', true, 'detailed')).toBe(false)
-        expect(shouldShowInlineToolCardBody('CodexDiff', true, 'detailed')).toBe(false)
-    })
 })
 
 describe('getToolTimingDetails', () => {

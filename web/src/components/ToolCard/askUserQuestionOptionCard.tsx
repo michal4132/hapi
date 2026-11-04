@@ -9,7 +9,7 @@ const askUserQuestionOptionMarkdownClassName = '[&_.aui-md]:text-inherit [&_.aui
 
 export const askUserQuestionOptionTitleClassName = 'tracking-tight min-w-0 text-sm font-medium leading-tight break-words text-[var(--app-fg)]'
 export const askUserQuestionOptionDescriptionClassName = 'mt-1 font-mono text-xs break-all text-[var(--app-tool-card-subtitle)]'
-export const askUserQuestionQuoteClassName = 'tool-result-quote rounded-r-2xl border-l-[3px] border-[var(--app-md-quote-border)] bg-[var(--app-md-quote-bg)] px-4 py-3 text-sm leading-6 text-[var(--app-md-quote-fg)] [&_.aui-md]:text-inherit [&_.aui-md]:text-sm [&_.aui-md]:leading-6 [&_.aui-md-p]:my-0 [&_.aui-md-p]:leading-6 [&_.aui-md-strong]:text-inherit'
+export const askUserQuestionQuoteClassName = 'tool-result-quote rounded-lg bg-[var(--app-md-quote-bg)] px-3 py-2 text-sm leading-6 text-[var(--app-md-quote-fg)] [&_.aui-md]:text-inherit [&_.aui-md]:text-sm [&_.aui-md]:leading-6 [&_.aui-md-p]:my-0 [&_.aui-md-p]:leading-6 [&_.aui-md-strong]:text-inherit'
 
 export function getAskUserQuestionOptionFrameClassName(checked: boolean, className?: string): string {
     return cn(

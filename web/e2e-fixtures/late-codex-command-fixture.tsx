@@ -3,6 +3,7 @@ import '../src/index.css'
 import { normalizeDecryptedMessage } from '../src/chat/normalize'
 import { reduceChatBlocks } from '../src/chat/reducer'
 import { ToolCard } from '../src/components/ToolCard/ToolCard'
+import { ChatCardExpansionProvider } from '../src/components/AssistantChat/cardExpansion'
 import { I18nProvider } from '../src/lib/i18n-context'
 import type { ApiClient } from '../src/api/client'
 import type { DecryptedMessage } from '../src/types/api'
@@ -28,8 +29,10 @@ function Fixture() {
             const block = reduceChatBlocks([normalized], null).blocks[0]
             return <section key={id} data-testid={id} className="space-y-2">
                 <h2 className="text-sm font-medium">{title}</h2>
-                {block.kind === 'tool-call' && <ToolCard api={{} as ApiClient} sessionId="fixture" metadata={null}
-                    terminalToolDisplayMode="detailed" disabled onDone={() => {}} block={block} />}
+                {block.kind === 'tool-call' && <ChatCardExpansionProvider>
+                    <ToolCard api={{} as ApiClient} sessionId="fixture" metadata={null}
+                        terminalToolDisplayMode="detailed" disabled onDone={() => {}} block={block} />
+                </ChatCardExpansionProvider>}
             </section>
         })}
     </main>

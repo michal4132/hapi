@@ -12,6 +12,7 @@ import { useCodeWrap } from '@/hooks/useCodeWrap'
 import { useFileMenuTrigger } from '@/hooks/useFileMenuTrigger'
 import { formatDiffError, formatReadFileError } from '@/lib/files-i18n'
 import { queryKeys } from '@/lib/query-keys'
+import { fullFileDiff } from '@/lib/unified-diff'
 import { useTranslation } from '@/lib/use-translation'
 import { decodeBase64 } from '@/lib/utils'
 
@@ -22,18 +23,6 @@ const statusBadges: Record<GitFileStatus['status'], { label: string; color: stri
     untracked: { label: '?', color: 'var(--app-git-untracked-color)' },
     conflicted: { label: 'U', color: 'var(--app-git-deleted-color)' },
     modified: { label: 'M', color: 'var(--app-git-unstaged-color)' },
-}
-
-function newFilePatch(content: string): string {
-    if (!content) return ''
-    const lines = content.split('\n')
-    const endsWithNewline = lines.at(-1) === ''
-    if (endsWithNewline) lines.pop()
-    return [
-        `@@ -0,0 +1,${lines.length} @@`,
-        ...lines.map((line) => `+${line}`),
-        ...(!endsWithNewline ? ['\\ No newline at end of file'] : []),
-    ].join('\n')
 }
 
 function GitFileDiff(props: {
@@ -59,7 +48,7 @@ function GitFileDiff(props: {
         if (!untracked) return { diff: diffQuery.data?.stdout ?? '', binary: false }
         const decoded = decodeBase64(fileQuery.data?.content ?? '')
         const binary = !decoded.ok || decoded.text.includes('\0')
-        return { diff: binary ? '' : newFilePatch(decoded.text), binary }
+        return { diff: binary ? '' : fullFileDiff(decoded.text, 'add'), binary }
     }, [untracked, diffQuery.data?.stdout, fileQuery.data?.content])
     const query = untracked ? fileQuery : diffQuery
     const resultError = untracked

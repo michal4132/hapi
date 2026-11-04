@@ -1,3 +1,5 @@
+import type { ReactElement } from 'react'
+import { ChatCardExpansionProvider } from '@/components/AssistantChat/cardExpansion'
 /**
  * Tests for Trace section in ToolCard dialog.
  * Verifies that Task tool modals expose child tool call traces.
@@ -243,7 +245,7 @@ describe('getTraceSummaryText', () => {
 describe('TraceSection', () => {
     it('renders nothing when children is empty', () => {
         const block = makeTaskBlock([])
-        const { container } = render(
+        const { container } = renderWithExpansion(
             <TraceSection block={block} metadata={null} />
         )
         expect(container.firstChild).toBeNull()
@@ -251,13 +253,13 @@ describe('TraceSection', () => {
 
     it('renders Trace header when children exist', () => {
         const block = makeTaskBlock([makeChild('c1', 'Glob'), makeChild('c2', 'Grep')])
-        render(<TraceSection block={block} metadata={null} />)
+        renderWithExpansion(<TraceSection block={block} metadata={null} />)
         expect(screen.getByText(/Trace/i)).toBeInTheDocument()
     })
 
     it('shows child rows when expanded (running)', () => {
         const block = makeTaskBlock([makeChild('c1', 'Glob'), makeChild('c2', 'Grep')], 'running')
-        const { container } = render(<TraceSection block={block} metadata={null} />)
+        const { container } = renderWithExpansion(<TraceSection block={block} metadata={null} />)
         // running → default open; child list rendered
         const childList = container.querySelector('.border-l')
         expect(childList).not.toBeNull()
@@ -268,7 +270,7 @@ describe('TraceSection', () => {
 
     it('is collapsed by default when task is completed', () => {
         const block = makeTaskBlock([makeChild('c1', 'Glob'), makeChild('c2', 'Grep')], 'completed')
-        const { container } = render(<TraceSection block={block} metadata={null} />)
+        const { container } = renderWithExpansion(<TraceSection block={block} metadata={null} />)
         // header button with aria-expanded=false
         const headerBtn = container.querySelector('button[aria-expanded="false"]')
         expect(headerBtn).not.toBeNull()
@@ -279,7 +281,7 @@ describe('TraceSection', () => {
 
     it('is expanded by default when task is running', () => {
         const block = makeTaskBlock([makeChild('c1', 'Read')], 'running')
-        const { container } = render(<TraceSection block={block} metadata={null} />)
+        const { container } = renderWithExpansion(<TraceSection block={block} metadata={null} />)
         // header aria-expanded=true
         const headerBtn = container.querySelector('button[aria-expanded="true"]')
         expect(headerBtn).not.toBeNull()
@@ -289,14 +291,14 @@ describe('TraceSection', () => {
 
     it('is expanded by default when task is error', () => {
         const block = makeTaskBlock([makeChild('c1', 'Read', 'error')], 'error')
-        const { container } = render(<TraceSection block={block} metadata={null} />)
+        const { container } = renderWithExpansion(<TraceSection block={block} metadata={null} />)
         const headerBtn = container.querySelector('button[aria-expanded="true"]')
         expect(headerBtn).not.toBeNull()
     })
 
     it('toggles open/close on header click', () => {
         const block = makeTaskBlock([makeChild('c1', 'Glob')], 'completed')
-        const { container } = render(<TraceSection block={block} metadata={null} />)
+        const { container } = renderWithExpansion(<TraceSection block={block} metadata={null} />)
         // initially collapsed
         expect(container.querySelector('.border-l')).toBeNull()
         expect(container.querySelector('button[aria-expanded="false"]')).not.toBeNull()
@@ -320,7 +322,7 @@ describe('TraceSection', () => {
             makeChild('c2', 'Grep'),
             makeChild('c3', 'Read'),
         ], 'completed', result)
-        render(<TraceSection block={block} metadata={null} />)
+        renderWithExpansion(<TraceSection block={block} metadata={null} />)
         // summary shown in header
         expect(screen.getByText(/3 calls/)).toBeInTheDocument()
     })
@@ -332,7 +334,7 @@ describe('TraceSection', () => {
 
     it('shows Input section when a child row is expanded', () => {
         const block = makeTaskBlock([makeChild('c1', 'Bash')], 'running')
-        const { container } = render(<TraceSection block={block} metadata={null} />)
+        const { container } = renderWithExpansion(<TraceSection block={block} metadata={null} />)
 
         // child list visible (running → default open)
         const childBtns = container.querySelectorAll('.border-l button')
@@ -349,7 +351,7 @@ describe('TraceSection', () => {
 
     it('opens CodexAgent trace by default but leaves child rows collapsed', () => {
         const block = makeCodexAgentBlock([makeChild('c1', 'Bash'), makeChild('c2', 'Read')], 'completed')
-        const { container } = render(<TraceSection block={block} metadata={null} />)
+        const { container } = renderWithExpansion(<TraceSection block={block} metadata={null} />)
 
         expect(container.querySelector('button[aria-expanded="true"]')).not.toBeNull()
         expect(container.querySelector('.border-l')).toBeNull()
@@ -359,7 +361,7 @@ describe('TraceSection', () => {
         expect(container.textContent).not.toContain('Result')
 
         const childButtons = Array.from(container.querySelectorAll('button'))
-            .filter((button) => button.getAttribute('aria-expanded') === null)
+            .filter((button) => button.getAttribute('aria-expanded') === 'false')
         expect(childButtons).toHaveLength(2)
 
         fireEvent.click(childButtons[0])
@@ -370,7 +372,7 @@ describe('TraceSection', () => {
     // Agent tool name — same Trace UX as Task
     it('renders Trace header for Agent blocks', () => {
         const block = makeAgentBlock([makeChild('c1', 'Glob'), makeChild('c2', 'Grep')])
-        const { container } = render(<TraceSection block={block} metadata={null} />)
+        const { container } = renderWithExpansion(<TraceSection block={block} metadata={null} />)
         // TraceSection must mount (non-null) for Agent blocks
         expect(container.firstChild).not.toBeNull()
         // header button with aria-expanded attribute must exist
@@ -380,15 +382,19 @@ describe('TraceSection', () => {
 
     it('renders nothing for Agent block with no children', () => {
         const block = makeAgentBlock([])
-        const { container } = render(<TraceSection block={block} metadata={null} />)
+        const { container } = renderWithExpansion(<TraceSection block={block} metadata={null} />)
         expect(container.firstChild).toBeNull()
     })
 
     it('expands Agent trace by default when running', () => {
         const block = makeAgentBlock([makeChild('c1', 'Read')], 'running')
-        const { container } = render(<TraceSection block={block} metadata={null} />)
+        const { container } = renderWithExpansion(<TraceSection block={block} metadata={null} />)
         const headerBtn = container.querySelector('button[aria-expanded="true"]')
         expect(headerBtn).not.toBeNull()
         expect(container.querySelector('.border-l')).not.toBeNull()
     })
 })
+
+function renderWithExpansion(ui: ReactElement) {
+    return render(ui, { wrapper: ChatCardExpansionProvider })
+}

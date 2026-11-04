@@ -1,3 +1,4 @@
+import { ChatCardDetails } from '@/components/AssistantChat/cardExpansion'
 import { safeStringify } from '@hapi/protocol'
 import { CodeBlock } from '@/components/CodeBlock'
 import { formatDuration } from '@/chat/presentation'
@@ -20,7 +21,7 @@ function formatGoalDate(seconds: number | undefined, locale: string): string | n
     return Number.isFinite(date.getTime()) ? date.toLocaleString(locale) : null
 }
 
-export function GoalSummary({ result, surface }: { result: GoalResult; surface?: 'inline' | 'dialog' }) {
+export function GoalSummary({ result, showDetails = false }: { result: GoalResult; showDetails?: boolean }) {
     const { t, locale } = useTranslation()
     if (result.kind === 'empty') {
         return <div className="text-sm text-[var(--app-hint)]">{t('tool.goal.empty')}</div>
@@ -65,7 +66,7 @@ export function GoalSummary({ result, surface }: { result: GoalResult; surface?:
                     <div className="h-full rounded-full bg-[var(--app-link)]" style={{ width: `${percentage}%` }} />
                 </div>
             ) : null}
-            {surface === 'dialog' && metadata.some(([, value]) => value) ? (
+            {showDetails && metadata.some(([, value]) => value) ? (
                 <dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 border-t border-[var(--app-border)] pt-2 text-xs">
                     {metadata.filter(([, value]) => value).map(([label, value]) => (
                         <div key={label} className="contents">
@@ -79,7 +80,7 @@ export function GoalSummary({ result, surface }: { result: GoalResult; surface?:
     )
 }
 
-export function GoalView({ block, surface }: ToolViewProps) {
+export function GoalView({ block, presentation }: ToolViewProps) {
     const { t } = useTranslation()
     const result = block.tool.state === 'completed' ? parseGoalToolResult(block.tool.result) : null
     if (!result) {
@@ -94,12 +95,11 @@ export function GoalView({ block, surface }: ToolViewProps) {
     }
     return (
         <div className="flex min-w-0 flex-col gap-3">
-            <GoalSummary result={result} surface={surface} />
-            {surface === 'dialog' ? (
-                <details className="min-w-0 text-xs text-[var(--app-hint)]">
-                    <summary className="cursor-pointer py-1">{t('tool.goal.raw')}</summary>
+            <GoalSummary result={result} showDetails={presentation === 'expanded'} />
+            {presentation === 'expanded' ? (
+                <ChatCardDetails title={t('tool.goal.raw')} summaryClassName="cursor-pointer py-1" className="min-w-0 text-xs text-[var(--app-hint)]">
                     <CodeBlock code={typeof block.tool.result === 'string' ? block.tool.result : safeStringify(block.tool.result)} language="json" />
-                </details>
+                </ChatCardDetails>
             ) : null}
         </div>
     )

@@ -8,6 +8,13 @@ function numbers(text: string) {
 }
 
 describe('UnifiedDiff', () => {
+    it('renders apply_patch context anchors without inventing line numbers', () => {
+        render(<UnifiedDiff wrap diff={'@@\n-old\n+new\n@@ function example\n context\n-tail\n+next'} />)
+        expect(numbers('-old')).toEqual(['', ''])
+        expect(numbers('+next')).toEqual(['', ''])
+        expect(screen.getByText('-old').parentElement).toHaveClass('bg-[var(--app-diff-removed-bg)]')
+        expect(screen.getByText('+next').parentElement).toHaveClass('bg-[var(--app-diff-added-bg)]')
+    })
     it('marks source whitespace but not patch prefixes or metadata', () => {
         localStorage.setItem('hapi-show-whitespace', '1')
         try {

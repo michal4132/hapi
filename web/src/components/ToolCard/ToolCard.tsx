@@ -1,97 +1,52 @@
-import type { ChatBlock, ChatToolCall, ToolCallBlock } from '@/chat/types'
+import { isGoalToolName } from './goalTools'
+import { ChatCardExpansionProvider, useChatCardExpansion } from '@/components/AssistantChat/cardExpansion'
+import { basename, resolveDisplayPath } from '@/utils/path'
+import { TerminalContent } from './TerminalContent'
+import { terminalOutput } from './toolResultData'
+import { editLineCounts } from './editLineCounts'
+import { commandPreview } from './commandPreview'
+import { ToolDisclosureIcon } from './ToolDisclosureIcon'
+import { ToolExecutionDetails } from './ToolExecutionDetails'
+import { ToolCardLabel } from './ToolCardLabel'
+import { codexPatchPaths } from './codexPatch'
+import type { ChatBlock, ToolCallBlock } from '@/chat/types'
 import type { ApiClient } from '@/api/client'
 import type { SessionMetadataSummary } from '@/types/api'
-import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
+import { memo, useMemo, useId, type ReactNode } from 'react'
 import { getClaudeModelLabel, isObject, safeStringify } from '@hapi/protocol'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { CodeBlock } from '@/components/CodeBlock'
 import { MarkdownRenderer } from '@/components/MarkdownRenderer'
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { PermissionFooter, permissionFooterContent } from '@/components/ToolCard/PermissionFooter'
 import { CodexPlanFooter } from '@/components/ToolCard/CodexPlanFooter'
 import { AskUserQuestionFooter } from '@/components/ToolCard/AskUserQuestionFooter'
 import { RequestUserInputFooter } from '@/components/ToolCard/RequestUserInputFooter'
 import { isAskUserQuestionToolName } from '@/components/ToolCard/askUserQuestion'
 import { isRequestUserInputToolName } from '@/components/ToolCard/requestUserInput'
-import { getToolPresentation } from '@/components/ToolCard/knownTools'
-import { getToolFullViewComponent, getToolViewComponent } from '@/components/ToolCard/views/_all'
+import { getToolPresentation, formatTerminalCommandTitle } from '@/components/ToolCard/knownTools'
+import { getToolViewComponent } from '@/components/ToolCard/views/_all'
 import { getToolResultViewComponent } from '@/components/ToolCard/views/_results'
 import { formatTaskChildLabel, TaskStateIcon } from '@/components/ToolCard/helpers'
-import { toolDurationMs } from '@/components/ToolCard/toolDuration'
+import { getToolTimingDetails, type ToolTiming } from './toolTiming'
+import { useToolClock } from './useToolClock'
 import { formatDuration, formatMessageTimestampTitle } from '@/chat/presentation'
 import { getToolGroupActionKind, isTerminalToolBlock } from '@/chat/toolGroups'
 import type { TerminalToolDisplayMode } from '@/hooks/useToolCardDisplayMode'
-import { usePointerFocusRing } from '@/hooks/usePointerFocusRing'
-import { getInputStringAny, truncate } from '@/lib/toolInputUtils'
-import { resolveToolNameAlias } from '@/components/ToolCard/toolNameAliases'
+import { getInputStringAny } from '@/lib/toolInputUtils'
 import { cn } from '@/lib/utils'
 import { useTranslation } from '@/lib/use-translation'
 import { TraceSection } from '@/components/ToolCard/trace'
 import { isSubagentToolName } from '@/chat/subagentTool'
 
-const ELAPSED_INTERVAL_MS = 1000
-// Canonical spellings only; flavor ids resolve through resolveToolNameAlias.
-const TERMINAL_RELATED_TOOL_NAMES = new Set([
-    'Bash',
-    'CodexBash',
-    'shell_command',
-    'run_shell_command',
-    'Shell',
-    'run_command',
-    'execute_command',
-    'terminal',
-])
+const ALWAYS_OPEN_TOOLS = new Set(['ExitPlanMode', 'exit_plan_mode', 'CursorCreatePlan', 'TodoWrite', 'update_plan'])
 
-export function shouldUseCompactTerminalToolCard(
-    toolName: string,
-    terminalToolDisplayMode: TerminalToolDisplayMode,
-    terminalTool = TERMINAL_RELATED_TOOL_NAMES.has(resolveToolNameAlias(toolName))
-): boolean {
-    return terminalTool && terminalToolDisplayMode === 'compact'
-}
-
-export function shouldShowInlineToolCardBody(
-    toolName: string,
-    presentationMinimal: boolean,
-    terminalToolDisplayMode: TerminalToolDisplayMode,
-    terminalTool = TERMINAL_RELATED_TOOL_NAMES.has(resolveToolNameAlias(toolName))
-): boolean {
-    if (isSubagentToolName(toolName)) return false
-    if (terminalTool) {
-        return terminalToolDisplayMode === 'detailed'
-    }
-    return !presentationMinimal
+export function toolCardInitiallyExpanded(toolName: string, mode: TerminalToolDisplayMode): boolean {
+    return mode === 'detailed' || ALWAYS_OPEN_TOOLS.has(toolName)
 }
 
 export { isTerminalToolBlock }
 
-export function getToolTimingDetails(tool: ChatToolCall, now: number): {
-    startedAt: number | null
-    completedAt: number | null
-    durationMs: number | null
-} {
-    if (tool.state === 'pending') {
-        return { startedAt: null, completedAt: null, durationMs: null }
-    }
-
-    const active = tool.state === 'running'
-    const hasExecPair = tool.execStartedAt != null && tool.execCompletedAt != null
-    const startedAt = tool.startUnavailable ? null : active || !hasExecPair
-        ? (tool.startedAt ?? tool.createdAt)
-        : tool.execStartedAt
-    const completedAt = active
-        ? null
-        : (hasExecPair ? tool.execCompletedAt : tool.completedAt)
-    const liveDurationMs = active && startedAt != null ? Math.max(0, now - startedAt) : null
-
-    return {
-        startedAt,
-        completedAt,
-        durationMs: toolDurationMs(tool) ?? liveDurationMs,
-    }
-}
-
-export function formatCompactToolTimestamp(value: number): string {
+function formatCompactToolTimestamp(value: number): string {
     return new Date(value).toLocaleTimeString(undefined, {
         hour: 'numeric',
         minute: '2-digit',
@@ -118,64 +73,22 @@ export function ToolTimingSummary(props: {
     ].filter((item): item is string => item !== null).join(' · ')
 
     return (
-        <span className="text-xs text-[var(--app-hint)]" title={tooltip}>
+        <span className="inline-flex h-5 shrink-0 items-center text-xs tabular-nums text-[var(--app-hint)]" title={tooltip}>
             {formatDuration(props.durationMs)}
         </span>
     )
 }
 
-function ToolCardTimingSummary(props: { tool: ChatToolCall }) {
-    const tool = props.tool
-    const [now, setNow] = useState(() => Date.now())
-
-    // A pending question card counts its elapsed waiting time live, the same
-    // treatment as any running tool. When the transcript tool-call has not
-    // loaded, the card is synthesized from the permission alone: it keeps the
-    // 'pending' state with no startedAt, so the wait counts from the
-    // permission request's own createdAt — the moment the question was asked.
-    // With neither, show no time rather than a misleading 0s. The waiting
-    // sentence itself lives in the open answer area (the question footers),
-    // not in the header.
-    const isPendingQuestion = tool.state === 'pending'
-        && tool.permission?.status === 'pending'
-        && (isAskUserQuestionToolName(tool.name) || isRequestUserInputToolName(tool.name))
-    const askedAt = isPendingQuestion
-        ? tool.startedAt ?? tool.permission?.createdAt ?? null
-        : tool.startedAt ?? tool.createdAt
-    const active = tool.state === 'running' || isPendingQuestion
-
-    useEffect(() => {
-        if (!active) return
-        setNow(Date.now())
-        const id = setInterval(() => setNow(Date.now()), ELAPSED_INTERVAL_MS)
-        return () => clearInterval(id)
-    }, [active, tool.startedAt, tool.createdAt, tool.permission?.createdAt])
-
-    if (isPendingQuestion) {
-        if (askedAt == null) return null
-        return <ToolTimingSummary startedAt={askedAt} completedAt={null} durationMs={Math.max(0, now - askedAt)} />
-    }
-
-    return <ToolTimingSummary {...getToolTimingDetails(tool, now)} />
+function ToolCardTimingSummary({ timing }: { timing: ToolTiming }) {
+    return <ToolTimingSummary {...timing} />
 }
 
-function ToolTimingDetails(props: { block: ToolCallBlock }) {
+export function ToolTimingDetails({ timing }: { timing: ToolTiming }) {
     const { t } = useTranslation()
-    const tool = props.block.tool
-    const active = tool.state === 'running'
-    const [now, setNow] = useState(() => Date.now())
-
-    useEffect(() => {
-        if (!active) return
-        setNow(Date.now())
-        const id = setInterval(() => setNow(Date.now()), ELAPSED_INTERVAL_MS)
-        return () => clearInterval(id)
-    }, [active, tool.startedAt, tool.createdAt])
-
-    const { startedAt, completedAt, durationMs } = getToolTimingDetails(tool, now)
+    const { startedAt, completedAt, durationMs } = timing
     const rows = [
         startedAt != null ? [t('tool.startedAt'), formatMessageTimestampTitle(new Date(startedAt))] : null,
-        !active && completedAt != null ? [t('tool.completedAt'), formatMessageTimestampTitle(new Date(completedAt))] : null,
+        completedAt != null ? [t('tool.completedAt'), formatMessageTimestampTitle(new Date(completedAt))] : null,
         durationMs != null ? [t('tool.duration'), formatDuration(durationMs)] : null,
     ].filter((row): row is string[] => row !== null)
 
@@ -301,15 +214,7 @@ function renderTaskSummary(
     )
 }
 
-function renderToolInput(block: ToolCallBlock, surface: 'inline' | 'dialog' = 'inline'): ReactNode {
-    const collapseLongContent = surface === 'inline'
-    // The inline surface renders inside a role="button" preview, so the
-    // wrap toggle's <button> would nest inside an interactive ancestor
-    // (invalid HTML / hydration violation). Suppress it for inline; the
-    // dialog surface (button-free) keeps the toggle.
-    const codeBlockSurfaceProps = surface === 'dialog'
-        ? { size: 'comfortable' as const, scrollY: true }
-        : { showWrapToggle: false }
+function renderToolInput(block: ToolCallBlock): ReactNode {
     const toolName = block.tool.name
     const input = block.tool.input
 
@@ -323,17 +228,7 @@ function renderToolInput(block: ToolCallBlock, surface: 'inline' | 'dialog' = 'i
         return <MarkdownRenderer content={input.prompt} />
     }
 
-    const commandArray = isObject(input) && Array.isArray(input.command) ? input.command : null
-    if (isTerminalToolBlock(block)) {
-        const cmd = Array.isArray(commandArray)
-            ? commandArray.filter((part) => typeof part === 'string').join(' ')
-            : getInputStringAny(input, ['command', 'cmd'])
-        if (cmd) {
-            return <CodeBlock code={cmd} language="bash" title="Command" collapseLongContent={collapseLongContent} {...codeBlockSurfaceProps} />
-        }
-    }
-
-    return <CodeBlock code={safeStringify(input)} language="json" title="Input" collapseLongContent={collapseLongContent} {...codeBlockSurfaceProps} />
+    return <CodeBlock code={safeStringify(input)} language="json" title="Input" size="comfortable" scrollY />
 }
 
 export function ToolStatusIcon(props: { state: ToolCallBlock['tool']['state'] }) {
@@ -370,28 +265,10 @@ export function ToolStatusIcon(props: { state: ToolCallBlock['tool']['state'] })
 }
 
 export function toolStatusColorClass(state: ToolCallBlock['tool']['state']): string {
-    if (state === 'completed') return 'text-emerald-600'
+    if (state === 'completed') return 'text-[var(--app-hint)]'
     if (state === 'error') return 'text-red-600'
     if (state === 'pending') return 'text-amber-600'
     return 'text-[var(--app-hint)]'
-}
-
-function DetailsIcon() {
-    return (
-        <svg className="h-4 w-4" viewBox="0 0 16 16" fill="none">
-            <path d="M6 3l5 5-5 5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-    )
-}
-
-const INLINE_PREVIEW_INTERACTIVE_SELECTOR = 'a, button, input, textarea, select, summary, [role="button"], [contenteditable="true"]'
-
-function isNestedInteractiveElement(event: MouseEvent<HTMLElement> | KeyboardEvent<HTMLElement>): boolean {
-    if (event.target === event.currentTarget) return false
-    if (!(event.target instanceof Element)) return false
-
-    const interactive = event.target.closest(INLINE_PREVIEW_INTERACTIVE_SELECTOR)
-    return interactive !== null && interactive !== event.currentTarget
 }
 
 type ToolCardProps = {
@@ -404,53 +281,46 @@ type ToolCardProps = {
     block: ToolCallBlock
 }
 
-export function ToolDetailDialogContent(props: {
-    block: ToolCallBlock
-    metadata: SessionMetadataSummary | null
-}) {
-    const { t } = useTranslation()
+export function ToolExpandedContent(props: { block: ToolCallBlock; metadata: SessionMetadataSummary | null; timing: ToolTiming }) {
     const toolName = props.block.tool.name
-    const FullToolView = getToolFullViewComponent(toolName)
+    const terminal = isTerminalToolBlock(props.block)
+    const FullToolView = getToolViewComponent(toolName, props.block.tool)
     const ResultToolView = getToolResultViewComponent(toolName, props.block)
-    const permission = props.block.tool.permission
-    const isAskUserQuestion = isAskUserQuestionToolName(toolName)
-    const isRequestUserInput = isRequestUserInputToolName(toolName)
-    const isQuestionTool = isAskUserQuestion || isRequestUserInput
-    const isQuestionToolWithAnswers = isQuestionTool
-        && permission?.answers
-        && Object.keys(permission.answers).length > 0
-    return (
-        <div className="mt-3 flex max-h-[75vh] flex-col gap-4 overflow-auto">
-            <ToolTimingDetails block={props.block} />
-            <div>
-                <div className="mb-1 text-xs font-medium text-[var(--app-hint)]">
-                    {isQuestionToolWithAnswers ? t('tool.questionsAnswers') : t('tool.input')}
-                </div>
-                {FullToolView ? (
-                    <FullToolView block={props.block} metadata={props.metadata} surface="dialog" />
-                ) : (
-                    renderToolInput(props.block, 'dialog')
-                )}
+    const answers = props.block.tool.permission?.answers
+    const goalResultOnly = isGoalToolName(toolName) && !['pending', 'running'].includes(props.block.tool.state)
+    const isQuestion = isAskUserQuestionToolName(toolName) || isRequestUserInputToolName(toolName)
+    const pendingQuestion = isQuestion && props.block.tool.permission?.status === 'pending'
+    const answeredQuestion = isQuestion && answers && Object.keys(answers).length > 0
+    const fullWidthList = toolName === 'CodexPatch'
+    const result = !answeredQuestion ? <ResultToolView block={props.block} metadata={props.metadata} presentation="expanded" /> : null
+    return <ChatCardExpansionProvider key={props.block.id}><div className="min-w-0" data-tool-expanded>
+        {terminal ? <TerminalContent block={props.block} /> : pendingQuestion ? null : <div className={fullWidthList ? undefined : 'space-y-3 px-3 pb-3'}>
+            {goalResultOnly ? null : FullToolView ? <FullToolView block={props.block} metadata={props.metadata} presentation="expanded" /> : renderToolInput(props.block)}
+            {fullWidthList ? <div className="space-y-3 p-3 empty:hidden">{result}</div> : result}
+        </div>}
+        <div className="px-3"><TraceSection block={props.block} metadata={props.metadata} /></div>
+        <ToolExecutionDetails>
+            <div className="space-y-2 py-2">
+                <ToolTimingDetails timing={props.timing} />
+                {terminal ? renderToolInput(props.block) : null}
             </div>
-            <TraceSection block={props.block} metadata={props.metadata} />
-            {!isQuestionToolWithAnswers ? (
-                <div>
-                    <div className="mb-1 text-xs font-medium text-[var(--app-hint)]">{t('tool.result')}</div>
-                    <ResultToolView block={props.block} metadata={props.metadata} surface="dialog" />
-                </div>
-            ) : null}
-        </div>
-    )
+        </ToolExecutionDetails>
+    </div></ChatCardExpansionProvider>
 }
 
 function ToolCardInner(props: ToolCardProps) {
+    const isQuestion = isAskUserQuestionToolName(props.block.tool.name) || isRequestUserInputToolName(props.block.tool.name)
+    const pendingQuestion = isQuestion && props.block.tool.permission?.status === 'pending'
+    const now = useToolClock(props.block.tool.state === 'running' || (props.block.tool.state === 'pending' && pendingQuestion))
+    const timing = getToolTimingDetails(props.block.tool, now)
     const { t } = useTranslation()
-    const [detailsOpen, setDetailsOpen] = useState(false)
+    const [detailsOpen, setDetailsOpen] = useChatCardExpansion(`tool:${props.block.id}`,
+        pendingQuestion || toolCardInitiallyExpanded(props.block.tool.name, props.terminalToolDisplayMode))
+    const contentId = useId()
     const presentation = useMemo(() => getToolPresentation({
         toolName: props.block.tool.name,
         input: props.block.tool.input,
         result: props.block.tool.result,
-        childrenCount: props.block.children.length,
         description: props.block.tool.nativeTitle ?? props.block.tool.description,
         metadata: props.metadata,
         pending: props.block.tool.permission?.status === 'pending'
@@ -458,7 +328,6 @@ function ToolCardInner(props: ToolCardProps) {
         props.block.tool.name,
         props.block.tool.input,
         props.block.tool.result,
-        props.block.children.length,
         props.block.tool.nativeTitle,
         props.block.tool.description,
         props.metadata,
@@ -473,180 +342,59 @@ function ToolCardInner(props: ToolCardProps) {
     const subagentModel = isSubagentToolName(toolName)
         ? getSubagentModel(props.block.children, getInputStringAny(props.block.tool.input, ['model']))
         : null
-    const isCodexAgentCard = toolName === 'CodexAgent'
     const isTerminalTool = isTerminalToolBlock(props.block)
-    const useCompactTerminalCard = shouldUseCompactTerminalToolCard(toolName, props.terminalToolDisplayMode, isTerminalTool)
-    const showInline = shouldShowInlineToolCardBody(toolName, presentation.minimal, props.terminalToolDisplayMode, isTerminalTool)
-    const CompactToolView = showInline ? getToolViewComponent(toolName, props.block.tool) : null
-    const compactViewOwnsInteractions = toolName === 'CodexDiff'
-    const ResultToolView = getToolResultViewComponent(toolName, props.block)
     const permission = props.block.tool.permission
     const isAskUserQuestion = isAskUserQuestionToolName(toolName)
     const isRequestUserInput = isRequestUserInputToolName(toolName)
-    const isQuestionTool = isAskUserQuestion || isRequestUserInput
     const showsPermissionFooter = permissionFooterContent(permission, toolName, props.block.tool.input) !== null
-    const hasBody = showInline || taskSummary !== null || showsPermissionFooter
-    // Header/content padding already supplies 12-16px below timing; add only
-    // the remainder needed to match the detail dialog's 16px section gap.
-    const inlineBodySpacing = props.block.tool.state === 'pending'
-        ? 'mt-3'
-        : (subtitle ? 'mt-1' : 'mt-0')
     const stateColor = toolStatusColorClass(props.block.tool.state)
-    const { suppressFocusRing, onTriggerPointerDown, onTriggerKeyDown, onTriggerBlur } = usePointerFocusRing()
-    const inlineDetailInvokerRef = useRef<HTMLElement | null>(null)
-    const openDetails = () => setDetailsOpen(true)
-    const openDetailsFromInlinePreview = (event: MouseEvent<HTMLElement>) => {
-        if (isNestedInteractiveElement(event)) return
-        inlineDetailInvokerRef.current = event.currentTarget
-        openDetails()
-    }
-    const openDetailsFromInlinePreviewKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-        if (isNestedInteractiveElement(event)) return
-        if (event.key === 'Enter' || event.key === ' ') {
-            event.preventDefault()
-            inlineDetailInvokerRef.current = event.currentTarget
-            openDetails()
-        }
-    }
-
+    const mutation = getToolGroupActionKind(props.block) === 'mutation'
+    const lineCounts = useMemo(() => mutation ? editLineCounts(props.block.tool.input) : null, [mutation, props.block.tool.input])
+    const command = isTerminalTool ? commandPreview(props.block.tool.input) : null
+    const filePath = mutation ? getInputStringAny(props.block.tool.input, ['file_path', 'filePath', 'path']) : null
+    const displayPath = filePath ? resolveDisplayPath(filePath, props.metadata) : null
+    const patchFiles = toolName === 'CodexPatch' ? codexPatchPaths(props.block.tool.input) : []
+    const patchAction = props.block.tool.state === 'completed' ? 'changed' : props.block.tool.state === 'running' ? 'changing' : 'change'
+    const patchTitle = patchFiles.length > 0
+        ? t(`tool.patch.${patchAction}.${patchFiles.length === 1 ? 'one' : 'many'}`, { n: patchFiles.length }) : null
+    const terminalTitle = isTerminalTool && ['bash', 'sh', 'zsh', 'Terminal'].includes(toolTitle)
+        ? formatTerminalCommandTitle(command) ?? toolTitle : toolTitle
+    const headerTitle = patchTitle ?? (displayPath ? basename(displayPath) : mutation && subtitle ? subtitle : terminalTitle)
+    const headerSubtitle = patchTitle ? basename(patchFiles[0])
+        : isTerminalTool ? command : displayPath ? displayPath.slice(0, -basename(displayPath).length) : mutation ? null : subtitle
+    const exitCode = isTerminalTool ? terminalOutput(props.block.tool.result).exitCode : null
+    const showContent = detailsOpen
     const header = (
-        <div className="flex items-center justify-between gap-3">
-            <div className="min-w-0 flex flex-1 flex-col gap-1">
-                <div className="min-w-0 flex items-center gap-2">
-                    <div className="shrink-0 flex h-3.5 w-3.5 items-center justify-center text-[var(--app-tool-card-accent)] leading-none">
-                        {presentation.icon}
-                    </div>
-                    <CardTitle className={cn(
-                        'min-w-0 text-sm font-medium leading-tight text-[var(--app-fg)]',
-                        isCodexAgentCard ? 'truncate whitespace-nowrap' : 'break-words'
-                    )}>
-                        {toolTitle}
-                    </CardTitle>
-                </div>
-
-                {subtitle ? (
-                    <CardDescription className={cn(
-                        'font-mono text-xs text-[var(--app-tool-card-subtitle)]',
-                        isCodexAgentCard || useCompactTerminalCard ? 'truncate whitespace-nowrap' : 'break-all'
-                    )}>
-                        {truncate(subtitle, 160)}
-                    </CardDescription>
-                ) : null}
-            </div>
-
-            <div className={cn(
-                'flex shrink-0 items-center gap-2 self-center text-[var(--app-hint)]',
-                subtitle ? '-translate-y-0.5' : null
-            )}>
-                <ToolCardTimingSummary tool={props.block.tool} />
-                {subagentModel ? (
-                    <span
-                        className="inline-block max-w-28 truncate rounded-md bg-[var(--app-subtle-bg)] px-2 py-0.5 text-[10px] leading-tight text-[var(--app-hint)] sm:max-w-40"
-                        title={subagentModel}
-                    >
-                        {subagentModel}
-                    </span>
-                ) : null}
-                <span className={stateColor}>
-                    <ToolStatusIcon state={props.block.tool.state} />
-                </span>
-                <span className="text-[var(--app-hint)]">
-                    <DetailsIcon />
-                </span>
-            </div>
+        <div className="flex items-center gap-2.5">
+            <span className={cn('flex h-5 w-3 shrink-0 items-center justify-center', stateColor)} aria-label={props.block.tool.state === 'completed' ? undefined : t(`toolGroup.rowStatus.${props.block.tool.state}`)}>
+                <ToolStatusIcon state={props.block.tool.state} />
+            </span>
+            <ToolCardLabel title={headerTitle} subtitle={showContent ? null : headerSubtitle}
+                titleClassName={mutation && !patchTitle ? 'font-mono text-xs' : undefined} />
+            {subagentModel ? <span className="hidden h-5 max-w-24 truncate text-xs leading-5 text-[var(--app-hint)] sm:inline" title={subagentModel}>{subagentModel}</span> : null}
+            {lineCounts ? <span className="flex h-5 shrink-0 items-center gap-1.5 font-mono text-xs">
+                <span className="text-emerald-600 dark:text-emerald-400">+{lineCounts.added}</span>
+                <span className="text-red-600 dark:text-red-400">−{lineCounts.removed}</span>
+            </span> : null}
+            {exitCode != null && exitCode !== 0 ? <span className="inline-flex h-5 shrink-0 items-center text-[10px] text-red-600">exit {exitCode}</span> : null}
+            <ToolCardTimingSummary timing={timing} />
+            <span className="flex h-5 w-5 shrink-0 items-center justify-center text-[var(--app-hint)]"><ToolDisclosureIcon open={showContent} /></span>
         </div>
     )
 
     return (
-        <Card data-hapi-source-message-id={`tool-call:${props.block.id}`} className="overflow-hidden rounded-[20px] bg-[var(--app-tool-card-bg)] shadow-none">
-            <CardHeader className={cn('space-y-0 p-3', subtitle ? 'pb-2' : null)}>
-                <Dialog open={detailsOpen} onOpenChange={setDetailsOpen}>
-                    <DialogTrigger asChild>
-                        <button
-                            type="button"
-                            className={cn(
-                                'w-full text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-link)]',
-                                suppressFocusRing && 'focus-visible:ring-0'
-                            )}
-                            onPointerDown={onTriggerPointerDown}
-                            onKeyDown={onTriggerKeyDown}
-                            onBlur={onTriggerBlur}
-                        >
-                            {header}
-                        </button>
-                    </DialogTrigger>
-                    <DialogContent
-                        className="max-w-2xl"
-                        closeButtonClassName="top-2"
-                        aria-describedby={undefined}
-                        onCloseAutoFocus={(event) => {
-                            const invoker = inlineDetailInvokerRef.current
-                            if (!invoker?.isConnected) return
-                            event.preventDefault()
-                            invoker.focus()
-                            inlineDetailInvokerRef.current = null
-                        }}
-                    >
-                        <DialogHeader className="text-left">
-                            <DialogTitle>{toolTitle}</DialogTitle>
-                        </DialogHeader>
-                        <ToolDetailDialogContent block={props.block} metadata={props.metadata} />
-                    </DialogContent>
-                </Dialog>
+        <Card data-hapi-source-message-id={`tool-call:${props.block.id}`} data-tool-card className="min-w-0 overflow-hidden rounded-lg border border-[var(--app-border)] bg-[color-mix(in_srgb,var(--app-tool-card-bg)_20%,var(--app-bg))] shadow-none">
+            <CardHeader className="space-y-0 px-3 py-2">
+                <button type="button" className="w-full text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-link)]"
+                    aria-expanded={showContent} aria-controls={contentId} onClick={() => setDetailsOpen(value => !value)}>
+                    {header}
+                </button>
             </CardHeader>
-
-            {hasBody ? (
-                <CardContent className="px-3 pb-3 pt-1">
-                    {taskSummary ? (
-                        <div className="mt-2">
-                            {taskSummary}
-                        </div>
-                    ) : null}
-
-                    {showInline ? (
-                        CompactToolView ? (
-                            compactViewOwnsInteractions ? (
-                                <div className={cn(inlineBodySpacing, 'rounded-xl')}>
-                                    <CompactToolView block={props.block} metadata={props.metadata} surface="inline" />
-                                </div>
-                            ) : <div
-                                className={cn(
-                                    inlineBodySpacing,
-                                    'cursor-pointer rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-link)]'
-                                )}
-                                role="button"
-                                tabIndex={0}
-                                onClick={openDetailsFromInlinePreview}
-                                onKeyDown={openDetailsFromInlinePreviewKeyDown}
-                            >
-                                <CompactToolView block={props.block} metadata={props.metadata} surface="inline" />
-                            </div>
-                        ) : (
-                            <div className={cn(inlineBodySpacing, 'flex flex-col gap-4')}>
-                                <div
-                                    className="cursor-pointer rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-link)]"
-                                    role="button"
-                                    tabIndex={0}
-                                    onClick={openDetailsFromInlinePreview}
-                                    onKeyDown={openDetailsFromInlinePreviewKeyDown}
-                                >
-                                    <div className="mb-1 text-xs font-medium text-[var(--app-hint)]">{t('tool.input')}</div>
-                                    {renderToolInput(props.block, 'inline')}
-                                </div>
-                                <div
-                                    className="cursor-pointer rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-link)]"
-                                    role="button"
-                                    tabIndex={0}
-                                    onClick={openDetailsFromInlinePreview}
-                                    onKeyDown={openDetailsFromInlinePreviewKeyDown}
-                                >
-                                    <div className="mb-1 text-xs font-medium text-[var(--app-hint)]">{t('tool.result')}</div>
-                                    <ResultToolView block={props.block} metadata={props.metadata} surface="inline" />
-                                </div>
-                            </div>
-                        )
-                    ) : null}
-
+            <div id={contentId}>
+                {showContent ? <ToolExpandedContent block={props.block} metadata={props.metadata} timing={timing} /> : taskSummary ? <div className="px-3 pb-2">{taskSummary}</div> : null}
+            </div>
+            {showsPermissionFooter || toolName === 'ExitPlanMode' || toolName === 'exit_plan_mode' ? (
+                <CardContent hidden={isQuestion && !showContent} className="px-3 pb-3 pt-1">
                     {(toolName === 'ExitPlanMode' || toolName === 'exit_plan_mode') && !permission ? (
                         <CodexPlanFooter planId={props.block.tool.id} />
                     ) : null}

@@ -1,7 +1,8 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import type { ApiClient } from '@/api/client'
 import type { ToolCallBlock, ToolPermission } from '@/chat/types'
+import { ChatCardExpansionProvider } from '@/components/AssistantChat/cardExpansion'
 import { ToolCard } from './ToolCard'
 import { permissionFooterContent } from './PermissionFooter'
 import { I18nProvider } from '@/lib/i18n-context'
@@ -33,9 +34,9 @@ function question(status: ToolPermission['status'], reason?: string, name: 'requ
 }
 
 function card(block: ToolCallBlock) {
-    return <I18nProvider>
+    return <I18nProvider><ChatCardExpansionProvider>
         <ToolCard api={{} as ApiClient} sessionId="session-1" metadata={null} terminalToolDisplayMode="compact" disabled={false} onDone={() => {}} block={block} />
-    </I18nProvider>
+    </ChatCardExpansionProvider></I18nProvider>
 }
 
 describe('async question transcript status', () => {
@@ -45,7 +46,7 @@ describe('async question transcript status', () => {
 
         rerender(card(question('canceled')))
         expect(screen.getByText('Canceled')).toBeVisible()
-        expect(screen.getByText('Optional question')).toBeVisible()
+        expect(screen.getAllByText('Optional question').some(element => element.closest('[hidden]') === null)).toBe(true)
         expect(screen.queryByRole('button', { name: 'Dismiss' })).not.toBeInTheDocument()
         expect(screen.queryByRole('button', { name: 'Submit' })).not.toBeInTheDocument()
         expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
@@ -53,7 +54,23 @@ describe('async question transcript status', () => {
 
     it('shows a supplied cancellation reason when loading historical questions', () => {
         render(card(question('canceled', 'Request withdrawn')))
+        expect(screen.getByText('Canceled: Request withdrawn')).not.toBeVisible()
+        fireEvent.click(screen.getByRole('button', { expanded: false }))
         expect(screen.getByText('Canceled: Request withdrawn')).toBeVisible()
+    })
+
+    it.each(['resolved', 'canceled'] as const)('collapses the %s status with the question body', status => {
+        const { rerender } = render(card(question('pending')))
+        rerender(card(question(status)))
+        const text = status === 'resolved' ? 'Resolved in Codex' : 'Canceled'
+        const outcome = screen.getByText(text)
+        expect(outcome).toBeVisible()
+        fireEvent.click(screen.getByRole('button', { expanded: true, name: /Optional question/i }))
+        expect(outcome).not.toBeVisible()
+        expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+        fireEvent.click(screen.getByRole('button', { expanded: false, name: /Optional question/i }))
+        expect(outcome).toBeVisible()
+        expect(screen.getAllByText('Optional question').some(element => element.closest('[hidden]') === null)).toBe(true)
     })
 
     it('keeps other settled permissions unchanged', () => {
@@ -67,8 +84,8 @@ describe('async question transcript status', () => {
     it('shows the waiting sentence in the open answer area without timing labels', () => {
         render(card(question('pending')))
         expect(screen.getByText('Waiting for your reply')).toBeVisible()
-        expect(screen.queryByText('Started')).toBeNull()
-        expect(screen.queryByText('Duration')).toBeNull()
+        expect(screen.queryByText('Started')).not.toBeVisible()
+        expect(screen.queryByText('Duration')).not.toBeVisible()
     })
 
     it('carries the waiting sentence in the open answer area, not the header', () => {
@@ -76,7 +93,7 @@ describe('async question transcript status', () => {
         const waiting = screen.getByText('Waiting for your reply')
         expect(waiting.closest('div[class*="rounded-lg"]')).not.toBeNull()
         expect(waiting).toHaveClass('mb-2')
-        const cardRoot = waiting.closest('div[class*="rounded-[20px]"]')
+        const cardRoot = waiting.closest('[data-tool-card]')
         expect(cardRoot).not.toBeNull()
         expect(cardRoot!.firstElementChild!.contains(waiting)).toBe(false)
     })
@@ -86,14 +103,14 @@ describe('async question transcript status', () => {
         const elapsed = container.querySelector('span[title*="Duration"]')
         expect(elapsed).not.toBeNull()
         expect(elapsed!.parentElement).toHaveClass('items-center')
-        expect(elapsed!.parentElement).toHaveClass('shrink-0')
+        expect(elapsed).toHaveClass('shrink-0')
     })
 
     it('does the same for Claude-shaped pending questions', () => {
         const { container } = render(card(question('pending', undefined, 'AskUserQuestion')))
         const waiting = screen.getByText('Waiting for your reply')
         expect(waiting.closest('div[class*="rounded-2xl"]')).not.toBeNull()
-        const cardRoot = waiting.closest('div[class*="rounded-[20px]"]')
+        const cardRoot = waiting.closest('[data-tool-card]')
         expect(cardRoot!.firstElementChild!.contains(waiting)).toBe(false)
         expect(container.querySelector('span[title*="Duration"]')).not.toBeNull()
     })
@@ -142,7 +159,7 @@ describe('synthesized pending question timing', () => {
 
     it('shows the question text in the header again once the question settles', () => {
         render(card(question('resolved')))
-        expect(screen.getByText('Optional question')).toBeVisible()
+        expect(screen.getAllByText('Optional question').some(element => element.closest('[hidden]') === null)).toBe(true)
     })
 
     it('keeps the timing summary once the question settles', () => {

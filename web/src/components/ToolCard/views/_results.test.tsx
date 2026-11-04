@@ -1,7 +1,10 @@
+import type { ReactElement } from 'react'
+import { ChatCardExpansionProvider } from '@/components/AssistantChat/cardExpansion'
 import { describe, expect, it, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import type { ToolCallBlock } from '@/chat/types'
-import { extractCodexBashDisplay, extractTextFromResult, getMutationResultRenderMode, getToolResultViewComponent, parseNumberedFileLines } from '@/components/ToolCard/views/_results'
+import { getMutationResultRenderMode, getToolResultViewComponent, parseNumberedFileLines } from '@/components/ToolCard/views/_results'
+import { extractTextFromResult } from '@/components/ToolCard/toolResultData'
 import { I18nProvider } from '@/lib/i18n-context'
 
 vi.mock('@/components/MarkdownRenderer', () => ({
@@ -107,35 +110,6 @@ describe('getMutationResultRenderMode', () => {
     })
 })
 
-describe('extractCodexBashDisplay', () => {
-    it('prefers stdout and keeps command metadata out of displayed output', () => {
-        expect(extractCodexBashDisplay({
-            command: '/bin/bash -lc pwd',
-            cwd: '/tmp/project',
-            stdout: '/tmp/project\n',
-            exit_code: 0,
-            status: 'completed'
-        })).toEqual({
-            stdout: '/tmp/project\n',
-            stderr: null,
-            exitCode: 0,
-            status: 'completed'
-        })
-    })
-
-    it('accepts legacy output as stdout fallback', () => {
-        expect(extractCodexBashDisplay({
-            output: 'ok\n',
-            exitCode: 0
-        })).toEqual({
-            stdout: 'ok\n',
-            stderr: null,
-            exitCode: 0,
-            status: null
-        })
-    })
-})
-
 describe('getToolResultViewComponent registry', () => {
     it('uses the same view for Write, Edit, MultiEdit, NotebookEdit', () => {
         const writeView = getToolResultViewComponent('Write')
@@ -231,9 +205,9 @@ describe('OpenCode lowercase tool names', () => {
             }
         }
 
-        const { container } = render(
+        const { container } = renderWithExpansion(
             <I18nProvider>
-                <ResultView block={block} metadata={null} surface="dialog" />
+                <ResultView block={block} metadata={null} presentation="expanded" />
             </I18nProvider>
         )
 
@@ -242,7 +216,7 @@ describe('OpenCode lowercase tool names', () => {
     })
 })
 
-describe('dialog result formatting', () => {
+describe('expanded result formatting', () => {
     const ResultView = getToolResultViewComponent('SomeUnknownTool')
 
     function renderResult(result: unknown) {
@@ -267,12 +241,12 @@ describe('dialog result formatting', () => {
             }
         }
 
-        return render(
+        return renderWithExpansion(
             <I18nProvider>
                 <ResultView
                     block={block}
                     metadata={null}
-                    surface="dialog"
+                    presentation="expanded"
                 />
             </I18nProvider>
         )
@@ -280,10 +254,11 @@ describe('dialog result formatting', () => {
 
     it('quotes markdown result body without putting Raw JSON inside the quote', () => {
         const { container } = renderResult({ content: 'Done' })
-        const quote = container.querySelector('[class*="border-l-"]')
+        const quote = container.querySelector('.tool-result-quote')
 
         expect(quote).toHaveTextContent('Done')
         expect(quote).toHaveClass('tool-result-quote')
+        expect(container.querySelector('[class*="border-l-"]')).toBeNull()
         expect(quote).not.toHaveTextContent('Raw JSON')
         expect(screen.getAllByText('Raw JSON').length).toBeGreaterThan(0)
     })
@@ -302,7 +277,7 @@ describe('Codex agent result formatting', () => {
         toolName: string,
         result: unknown,
         input: unknown = {},
-        surface: 'inline' | 'dialog' = 'dialog',
+        presentation: 'expanded' | 'trace' = 'expanded',
         nativeKind: string | null = null
     ) {
         const ResultView = getToolResultViewComponent(toolName)
@@ -328,9 +303,9 @@ describe('Codex agent result formatting', () => {
             }
         }
 
-        return render(
+        return renderWithExpansion(
             <I18nProvider>
-                <ResultView block={block} metadata={null} surface={surface} />
+                <ResultView block={block} metadata={null} presentation={presentation} />
             </I18nProvider>
         )
     }
@@ -359,12 +334,12 @@ describe('Codex agent result formatting', () => {
         expect(container).toHaveTextContent('42。')
     })
 
-    it('hides wait_agent completion text inline', () => {
+    it('hides wait_agent completion text in trace rows', () => {
         const { container } = renderToolResult(
             'wait_agent',
             '{"status":{"agent-123":{"completed":"secret child output"}},"timed_out":false}',
             { targets: ['agent-123'] },
-            'inline'
+            'trace'
         )
 
         expect(container).toHaveTextContent('1 agent')
@@ -385,12 +360,12 @@ describe('Codex agent result formatting', () => {
         expect(container).toHaveTextContent('done')
     })
 
-    it('hides close_agent previous status text inline', () => {
+    it('hides close_agent previous status text in trace rows', () => {
         const { container } = renderToolResult(
             'close_agent',
             '{"previous_status":{"completed":"secret close output"}}',
             { target: 'agent-123' },
-            'inline'
+            'trace'
         )
 
         expect(container).toHaveTextContent('Agent closed')
@@ -424,9 +399,9 @@ describe('Codex agent result formatting', () => {
             }
         }
 
-        const { container } = render(
+        const { container } = renderWithExpansion(
             <I18nProvider>
-                <ResultView block={block} metadata={null} surface="inline" />
+                <ResultView block={block} metadata={null} presentation="trace" />
             </I18nProvider>
         )
 
@@ -435,12 +410,12 @@ describe('Codex agent result formatting', () => {
     })
 })
 
-describe('read file result formatting', () => {
+describe('file and terminal result formatting', () => {
     function renderToolResult(
         toolName: string,
         result: unknown,
         input: unknown = {},
-        surface: 'inline' | 'dialog' = 'dialog',
+        presentation: 'expanded' | 'trace' = 'expanded',
         nativeKind: string | null = null
     ) {
         const ResultView = getToolResultViewComponent(toolName)
@@ -466,12 +441,29 @@ describe('read file result formatting', () => {
             }
         }
 
-        return render(
+        return renderWithExpansion(
             <I18nProvider>
-                <ResultView block={block} metadata={null} surface={surface} />
+                <ResultView block={block} metadata={null} presentation={presentation} />
             </I18nProvider>
         )
     }
+
+    it.each(['Bash', 'CodexBash'])('preserves %s stream whitespace and compact controls in trace rows', toolName => {
+        const stdout = '\n  result\tvalue\n\n'
+        const stderr = 'warning  \n'
+        const { container } = renderToolResult(toolName, { output: { stdout, stderr }, exit_code: 2 }, {}, 'trace')
+        const blocks = container.querySelectorAll('pre')
+        expect(blocks[0].textContent).toBe(stdout)
+        expect(blocks[1].textContent).toBe(stderr)
+        expect(blocks[0].parentElement).toHaveAttribute('data-show-wrap-toggle', 'false')
+        expect(screen.getByText('exit 2')).toBeVisible()
+    })
+
+    it('preserves a legacy terminal transcript verbatim in trace rows', () => {
+        const transcript = 'Exit code: 2\nWall time: 1.5s\nOutput:\n\n  result\n\n'
+        const { container } = renderToolResult('CodexBash', transcript, { command: 'example' }, 'trace')
+        expect(container.querySelector('pre')?.textContent).toBe(transcript)
+    })
 
     it('renders source file content as a code block', () => {
         const { container } = renderToolResult('Read', {
@@ -510,7 +502,7 @@ describe('read file result formatting', () => {
                 filePath: '/tmp/doc.md',
                 content: '50: alpha\n51: beta\n52: gamma'
             }
-        }, {}, 'dialog', 'agy-numbered-read')
+        }, {}, 'expanded', 'agy-numbered-read')
         const pre = container.querySelector('pre')
         // Gutter is offset to the real first line (50), not restarted at 1.
         expect(pre?.getAttribute('data-start-line')).toBe('50')
@@ -551,30 +543,30 @@ describe('read file result formatting', () => {
     })
 
     it('strips numbered prefixes only for AGY Read provenance', () => {
-        const { container } = renderToolResult('Read', '50: first\n51: second', {}, 'dialog', 'agy-numbered-read')
+        const { container } = renderToolResult('Read', '50: first\n51: second', {}, 'expanded', 'agy-numbered-read')
 
         expect(container.querySelector('code')?.textContent).toBe('first\nsecond')
         expect(container.querySelector('pre')).toHaveAttribute('data-start-line', '50')
     })
 
-    it('suppresses the CodeBlock wrap toggle on the inline surface (avoids nesting a <button> in the role="button" preview)', () => {
+    it('keeps trace-row code controls compact', () => {
         const { container } = renderToolResult(
             'Read',
             { file: { filePath: '/tmp/example.ts', content: 'const value = 1\nexport { value }' } },
             {},
-            'inline'
+            'trace'
         )
 
         expect(container.querySelector('[data-show-wrap-toggle="false"]')).not.toBeNull()
         expect(container.querySelector('[data-show-wrap-toggle="true"]')).toBeNull()
     })
 
-    it('keeps the CodeBlock wrap toggle on the dialog surface (button-free container)', () => {
+    it('keeps the CodeBlock wrap toggle in expanded details', () => {
         const { container } = renderToolResult(
             'Read',
             { file: { filePath: '/tmp/example.ts', content: 'const value = 1\nexport { value }' } },
             {},
-            'dialog'
+            'expanded'
         )
 
         expect(container.querySelector('[data-show-wrap-toggle="true"]')).not.toBeNull()
@@ -627,15 +619,14 @@ describe('opencode native read result formatting', () => {
                 nativeKind: null
             }
         }
-        return render(
+        return renderWithExpansion(
             <I18nProvider>
-                <ResultView block={block} metadata={null} surface="dialog" />
+                <ResultView block={block} metadata={null} presentation="expanded" />
             </I18nProvider>
         )
     }
 
     it('routes lowercase opencode read to the file-content code block view', () => {
-        const result = '<path>/tmp/example.ts</path>\n<type>file</type> <content> 1: export type A = 1 2: export type B = 2 3: </content>'
         const numbered = '1: export type A = 1\n2: export type B = 2\n3:'
         const { container } = renderToolResult('read', numbered, { filePath: '/tmp/example.ts' })
 
@@ -726,4 +717,8 @@ function makeShellBlock(): ToolCallBlock {
 
 function makeReadBlock(): ToolCallBlock {
     return makeResultBlock({ name: 'SomeUnknownTool', input: { file_path: 'src/a.ts' } })
+}
+
+function renderWithExpansion(ui: ReactElement) {
+    return render(ui, { wrapper: ChatCardExpansionProvider })
 }

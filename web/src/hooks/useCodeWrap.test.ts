@@ -112,3 +112,78 @@ describe('useCodeWrap', () => {
         expect(b.result.current.codeWrap).toBe(false)
     })
 })
+
+describe('independent terminal wrapping', () => {
+    const terminalKey = 'hapi-terminal-wrap'
+
+    beforeEach(() => window.localStorage.clear())
+
+    it('defaults terminal wrapping to off even when code/diff wrapping is on', () => {
+        window.localStorage.setItem(STORAGE_KEY, '1')
+        const terminal = renderHook(() => useCodeWrap('terminal'))
+
+        expect(getInitialCodeWrap('terminal')).toBe(false)
+        expect(terminal.result.current.codeWrap).toBe(false)
+    })
+
+    it('restores terminal wrapping independently of the code/diff preference', () => {
+        window.localStorage.setItem(terminalKey, '1')
+        const terminal = renderHook(() => useCodeWrap('terminal'))
+        const diff = renderHook(() => useCodeWrap())
+
+        expect(terminal.result.current.codeWrap).toBe(true)
+        expect(diff.result.current.codeWrap).toBe(false)
+    })
+
+    it('syncs terminal sections without changing diffs and preserves each choice after remounting', () => {
+        const command = renderHook(() => useCodeWrap('terminal'))
+        const output = renderHook(() => useCodeWrap('terminal'))
+        const diff = renderHook(() => useCodeWrap())
+
+        act(() => command.result.current.setCodeWrap(true))
+        expect(output.result.current.codeWrap).toBe(true)
+        expect(diff.result.current.codeWrap).toBe(false)
+        expect(window.localStorage.getItem(terminalKey)).toBe('1')
+        expect(window.localStorage.getItem(STORAGE_KEY)).toBeNull()
+
+        act(() => diff.result.current.setCodeWrap(true))
+        act(() => output.result.current.setCodeWrap(false))
+        expect(command.result.current.codeWrap).toBe(false)
+        expect(diff.result.current.codeWrap).toBe(true)
+        expect(window.localStorage.getItem(terminalKey)).toBeNull()
+        expect(window.localStorage.getItem(STORAGE_KEY)).toBe('1')
+
+        command.unmount()
+        output.unmount()
+        diff.unmount()
+        expect(renderHook(() => useCodeWrap('terminal')).result.current.codeWrap).toBe(false)
+        expect(renderHook(() => useCodeWrap()).result.current.codeWrap).toBe(true)
+    })
+
+    it('applies cross-tab updates only to the matching preference', () => {
+        const terminal = renderHook(() => useCodeWrap('terminal'))
+        const diff = renderHook(() => useCodeWrap())
+
+        act(() => window.dispatchEvent(new StorageEvent('storage', { key: terminalKey, newValue: '1' })))
+        expect(terminal.result.current.codeWrap).toBe(true)
+        expect(diff.result.current.codeWrap).toBe(false)
+
+        act(() => window.dispatchEvent(new StorageEvent('storage', { key: STORAGE_KEY, newValue: '1' })))
+        act(() => window.dispatchEvent(new StorageEvent('storage', { key: terminalKey, newValue: null })))
+        expect(terminal.result.current.codeWrap).toBe(false)
+        expect(diff.result.current.codeWrap).toBe(true)
+    })
+
+    it('switches subscriptions when the preference scope changes', () => {
+        window.localStorage.setItem(terminalKey, '1')
+        const hook = renderHook(({ scope }: { scope: 'code' | 'terminal' }) => useCodeWrap(scope), {
+            initialProps: { scope: 'code' },
+        })
+        expect(hook.result.current.codeWrap).toBe(false)
+
+        hook.rerender({ scope: 'terminal' })
+        expect(hook.result.current.codeWrap).toBe(true)
+        act(() => window.dispatchEvent(new StorageEvent('storage', { key: STORAGE_KEY, newValue: null })))
+        expect(hook.result.current.codeWrap).toBe(true)
+    })
+})

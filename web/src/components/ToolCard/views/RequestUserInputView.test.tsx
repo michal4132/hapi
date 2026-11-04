@@ -28,7 +28,7 @@ describe('RequestUserInputView', () => {
         } else {
             value.tool.result = source === 'string' ? JSON.stringify({ answers }) : { answers }
         }
-        render(<RequestUserInputView block={value} metadata={null} />)
+        render(<RequestUserInputView block={value} metadata={null} presentation="expanded" />)
         expect(screen.getByText('以上都不是').closest('.rounded-md')).toHaveClass('border-emerald-500')
         expect(screen.getByText('Alpha').closest('.rounded-md')).not.toHaveClass('border-emerald-500')
         expect(screen.getByText('自定义 说明')).toHaveTextContent('自定义 说明')
@@ -39,7 +39,7 @@ describe('RequestUserInputView', () => {
     it('does not lose recorded answers missing from the original options, even without isOther', () => {
         const value = block()
         value.tool.result = JSON.stringify({ answers: { choice: { answers: ['None of the above', 'Another answer', 'user_note: keep this'] } } })
-        render(<RequestUserInputView block={value} metadata={null} />)
+        render(<RequestUserInputView block={value} metadata={null} presentation="expanded" />)
         expect(screen.getByText('None of the above')).toHaveClass('border-emerald-500')
         expect(screen.getByText('Another answer')).toBeInTheDocument()
         expect(screen.getByText('keep this')).toBeInTheDocument()
@@ -49,7 +49,7 @@ describe('RequestUserInputView', () => {
         const value = block(true)
         value.tool.result = { status: 'resolved' }
         value.tool.permission = { id: 'permission', status: 'resolved' }
-        render(<RequestUserInputView block={value} metadata={null} />)
+        render(<RequestUserInputView block={value} metadata={null} presentation="expanded" />)
         expect(screen.getByText('以上都不是').closest('.rounded-md')).not.toHaveClass('border-emerald-500')
         expect(screen.queryByText('user_note:', { exact: false })).not.toBeInTheDocument()
     })
@@ -58,7 +58,7 @@ describe('RequestUserInputView', () => {
         const value = block(true)
         value.tool.input = { questions: [{ id: 'choice', isOther: true, options: [{ label: 'user_note: later' }] }] }
         value.tool.result = { answers: { choice: { answers: ['user_note: later'] } } }
-        render(<RequestUserInputView block={value} metadata={null} />)
+        render(<RequestUserInputView block={value} metadata={null} presentation="expanded" />)
         expect(screen.getByText('user_note: later').closest('.rounded-md')).toHaveClass('border-emerald-500')
         expect(screen.queryByText('Note:')).not.toBeInTheDocument()
     })

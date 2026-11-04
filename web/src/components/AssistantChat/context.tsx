@@ -3,6 +3,7 @@ import { createContext, useContext, useState } from 'react'
 import type { ApiClient } from '@/api/client'
 import type { TerminalToolDisplayMode } from '@/hooks/useToolCardDisplayMode'
 import type { SessionMetadataSummary } from '@/types/api'
+import { ChatCardExpansionProvider } from './cardExpansion'
 
 export type OlderHistoryLoadResult = 'loaded' | 'transient-stop' | 'terminal-stop'
 
@@ -59,7 +60,9 @@ export function HappyChatProvider(props: { value: HappyChatContextValue; childre
     }
     return (
         <HappyChatContext.Provider value={value}>
-            {props.children}
+            <ChatCardExpansionProvider scope={props.value.sessionId}>
+                {props.children}
+            </ChatCardExpansionProvider>
         </HappyChatContext.Provider>
     )
 }
