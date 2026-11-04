@@ -168,3 +168,23 @@ describe('CodeBlock', () => {
         expect(screen.queryByRole('button', { pressed: true })).toBeNull()
     })
 })
+
+describe('terminal log presentation', () => {
+    it('wraps logs without a line gutter and keeps the global code preference unchanged', () => {
+        window.localStorage.clear()
+        const { container } = render(
+            <I18nProvider>
+                <CodeBlock code={'a long output line\nnext line'} title="stdout" defaultWrap showLineNumbers={false} />
+                <CodeBlock code="normal code" title="source" />
+            </I18nProvider>
+        )
+        const blocks = container.querySelectorAll('[data-hapi-code-block]')
+        expect(blocks[0].querySelectorAll('[data-line-number]')).toHaveLength(0)
+        expect(blocks[0].querySelector('[data-code-cell]')).toHaveStyle({ whiteSpace: 'pre-wrap' })
+        expect(blocks[0].querySelector('[data-hapi-code-body]')).not.toHaveStyle({ overflowY: 'auto' })
+        expect(blocks[1].querySelector('[data-code-cell]')).toHaveStyle({ whiteSpace: 'pre' })
+        fireEvent.click(blocks[0].querySelector('[data-hapi-code-wrap-toggle]')!)
+        expect(blocks[0].querySelector('[data-code-cell]')).toHaveStyle({ whiteSpace: 'pre' })
+        expect(blocks[1].querySelector('[data-code-cell]')).toHaveStyle({ whiteSpace: 'pre' })
+    })
+})

@@ -1,4 +1,5 @@
 import { useCallback, useState } from 'react'
+import { I18nProvider } from '../src/lib/i18n-context'
 import ReactDOM from 'react-dom/client'
 import {
     AssistantRuntimeProvider, ComposerPrimitive, useAuiState, useLocalRuntime,
@@ -87,4 +88,4 @@ function App() {
     )
 }
 
-ReactDOM.createRoot(document.getElementById('root')!).render(<App />)
+ReactDOM.createRoot(document.getElementById('root')!).render(<I18nProvider><App /></I18nProvider>)

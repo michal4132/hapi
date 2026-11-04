@@ -1,4 +1,4 @@
-import { type CSSProperties, type ReactNode } from 'react'
+import { useState, type CSSProperties, type ReactNode } from 'react'
 import { useCopyToClipboard } from '@/hooks/useCopyToClipboard'
 import { useCodeWrap } from '@/hooks/useCodeWrap'
 import { useShikiHighlightedLines, splitCodeLines } from '@/lib/shiki'
@@ -40,6 +40,9 @@ export function CodeBlock(props: {
      * so the gutter isn't misleadingly numbered from 1.
      */
     startLineNumber?: number
+    showLineNumbers?: boolean
+    /** Use a local wrap preference instead of changing all code blocks. */
+    defaultWrap?: boolean
 }) {
     const { t } = useTranslation()
     const showCopyButton = props.showCopyButton ?? true
@@ -49,7 +52,11 @@ export function CodeBlock(props: {
     // (invalid HTML / hydration violation). Default on for standalone use.
     const showWrapToggle = props.showWrapToggle ?? true
     const { copied, copy } = useCopyToClipboard()
-    const { codeWrap, setCodeWrap } = useCodeWrap()
+    const globalWrap = useCodeWrap()
+    const [localWrap, setLocalWrap] = useState(props.defaultWrap ?? false)
+    const codeWrap = props.defaultWrap === undefined ? globalWrap.codeWrap : localWrap
+    const setCodeWrap = props.defaultWrap === undefined ? globalWrap.setCodeWrap : setLocalWrap
+    const showLineNumbers = props.showLineNumbers ?? true
     const highlightedLines = useShikiHighlightedLines(props.code, props.language)
     const isCollapsed = Boolean(props.collapseLongContent) && shouldCollapseCode(
         props.code,
@@ -82,7 +89,7 @@ export function CodeBlock(props: {
     // (minmax(0,1fr)) so long lines wrap instead of overflowing; unwrapped it
     // grows to its content (max-content) inside the horizontal-scroll body.
     const codeGridStyle = {
-        gridTemplateColumns: `${getCodeGutterTrack(lineNumberWidth)} ${codeWrap ? 'minmax(0, 1fr)' : 'max-content'}`
+        gridTemplateColumns: `${showLineNumbers ? `${getCodeGutterTrack(lineNumberWidth)} ` : ''}${codeWrap ? 'minmax(0, 1fr)' : 'max-content'}`
     } satisfies CSSProperties
     const codeCellStyle = codeWrap
         ? { whiteSpace: 'pre-wrap' as const, wordBreak: 'break-word' as const }
@@ -159,14 +166,14 @@ export function CodeBlock(props: {
                         const rowPad = `${index === 0 ? 'pt-3' : ''} ${index === codeLines.length - 1 ? 'pb-3' : ''}`
                         return (
                             <span key={index} className="contents">
-                                <span
+                                {showLineNumbers ? <span
                                     data-line-number
                                     aria-hidden="true"
                                     className={`select-none bg-[var(--app-code-header-bg)] px-3 text-right text-[var(--app-hint)]/70 ${rowPad}`}
                                 >
                                     {firstLine + index}
-                                </span>
-                                <span data-code-cell className={`pl-4 pr-8 ${rowPad}`} style={codeCellStyle}>
+                                </span> : null}
+                                <span data-code-cell className={`${showLineNumbers ? 'pl-4 pr-8' : 'px-3'} ${rowPad}`} style={codeCellStyle}>
                                     {line}
                                 </span>
                             </span>

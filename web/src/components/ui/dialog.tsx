@@ -34,6 +34,7 @@ export const DialogContent = React.forwardRef<
                         closeButtonClassName
                     )}
                     aria-label={t('button.close')}
+                    title={t('button.close')}
                 >
                     <CloseIcon className="h-4 w-4" />
                 </DialogPrimitive.Close>

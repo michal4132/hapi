@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type ComponentPropsWithoutRef, type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode, type SyntheticEvent, type WheelEvent } from 'react'
-import * as DialogPrimitive from '@radix-ui/react-dialog'
 import { useRouter } from '@tanstack/react-router'
-import { ArrowLeftIcon, ArrowRightIcon, CloseIcon, MinusIcon, PlusIcon } from '@/components/icons'
+import { ArrowLeftIcon, ArrowRightIcon, MinusIcon, PlusIcon } from '@/components/icons'
 import { formatFileSize } from '@/lib/file-metadata'
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { PREVIEW_DIALOG_CLASS_NAME, PREVIEW_HEADER_CLASS_NAME, PREVIEW_CLOSE_BUTTON_CLASS_NAME, PREVIEW_TOOL_BUTTON_CLASS_NAME } from '@/components/ui/preview'
 
 const MIN_IMAGE_SCALE = 0.25
 const MAX_IMAGE_SCALE = 8
@@ -71,13 +72,13 @@ export function ImagePreview(props: {
     onTriggerClick?: (event: MouseEvent<HTMLButtonElement>) => void
 }) {
     const router = useRouter({ warn: false })
+    const triggerRef = useRef<HTMLButtonElement | null>(null)
     const [viewerOpen, setViewerOpen] = useState(false)
     const [previewImages, setPreviewImages] = useState<PreviewImage[]>([])
     const [previewIndex, setPreviewIndex] = useState(0)
     const [imageDimensions, setImageDimensions] = useState<ImageDimensions | null>(null)
     const [scale, setScale] = useState(1)
     const [offset, setOffset] = useState({ x: 0, y: 0 })
-    const triggerRef = useRef<HTMLButtonElement | null>(null)
     const scaleRef = useRef(scale)
     const offsetRef = useRef(offset)
     const activePointersRef = useRef(new Map<number, ImagePoint>())
@@ -261,9 +262,7 @@ export function ImagePreview(props: {
             && moved <= BACKDROP_CLICK_MAX_MOVEMENT
 
         activePointersRef.current.delete(event.pointerId)
-        if (backdropPress?.pointerId === event.pointerId) {
-            backdropPressRef.current = null
-        }
+        if (!shouldCloseFromBackdrop) backdropPressRef.current = null
         if (dragRef.current?.pointerId === event.pointerId) {
             dragRef.current = null
         }
@@ -279,18 +278,18 @@ export function ImagePreview(props: {
                 originY: offsetRef.current.y
             }
         }
-        if (shouldCloseFromBackdrop) {
-            closeViewer()
-        }
+    }, [])
+
+    const handleBackdropClick = useCallback(() => {
+        // Keep the dialog mounted through pointerup so the following touch
+        // click cannot activate a thumbnail beneath the backdrop.
+        if (backdropPressRef.current) closeViewer()
     }, [closeViewer])
 
     useEffect(() => {
         if (!viewerOpen) return
 
         const handleKeyDown = (event: KeyboardEvent) => {
-            if (event.key === 'Escape') {
-                closeViewer()
-            }
             if (event.key === '0') {
                 resetView()
             }
@@ -364,18 +363,14 @@ export function ImagePreview(props: {
                 <span className="sr-only">{props.fileName}</span>
             </button>
 
-            <DialogPrimitive.Root
-                open={viewerOpen}
-                onOpenChange={(open) => {
-                    if (!open) closeViewer()
-                }}
-            >
-                <DialogPrimitive.Portal>
-                    <DialogPrimitive.Content
-                    className="pointer-events-auto fixed inset-0 z-[60] flex flex-col bg-black/90 text-white"
-                    aria-label={activePreview.label}
-                    aria-describedby={undefined}
+            <Dialog open={viewerOpen} onOpenChange={(open) => { if (!open) closeViewer() }}>
+                <DialogContent
+                    className={PREVIEW_DIALOG_CLASS_NAME}
                     data-image-preview-viewer=""
+                    closeButtonClassName={PREVIEW_CLOSE_BUTTON_CLASS_NAME}
+                    aria-label={activePreview.label}
+                    aria-labelledby={undefined}
+                    aria-describedby={undefined}
                     onCloseAutoFocus={(event) => {
                         event.preventDefault()
                         triggerRef.current?.focus()
@@ -386,35 +381,21 @@ export function ImagePreview(props: {
                     // clicks so viewer controls cannot activate an enclosing link.
                     onClick={stopEvent}
                 >
-                    <DialogPrimitive.Title className="sr-only">{activePreview.label}</DialogPrimitive.Title>
-                    <div className="flex shrink-0 items-center gap-2 border-b border-white/10 bg-black/50 px-3 pb-2 pt-[calc(env(safe-area-inset-top)+0.5rem)] max-sm:gap-1">
-                        <button
-                            type="button"
-                            onClick={closeViewer}
-                            className="flex h-8 w-8 shrink-0 items-center justify-center rounded bg-white/10 hover:bg-white/20 max-sm:order-1"
-                            title="Close"
-                        >
-                            <CloseIcon className="h-4 w-4" />
-                        </button>
-                        <div
-                            data-image-preview-info="desktop"
-                            className="flex min-w-0 flex-1 items-center gap-2 text-sm max-sm:hidden"
-                        >
-                            <span className="min-w-0 truncate font-medium">{activePreview.fileName}</span>
-                            {imageMetadata ? (
-                                <span className="shrink-0 whitespace-nowrap text-sm text-white/60">
-                                    {imageMetadata}
-                                </span>
-                            ) : null}
+                    <DialogHeader className={PREVIEW_HEADER_CLASS_NAME}>
+                        <DialogTitle className="truncate">{activePreview.fileName}</DialogTitle>
+                    </DialogHeader>
+                    <div className="mt-3 flex shrink-0 flex-wrap items-center justify-end gap-2 border-b border-[var(--app-border)] pb-3">
+                        <div data-image-preview-info="desktop" className="mr-auto hidden min-w-0 text-xs text-[var(--app-hint)] sm:block">
+                            {imageMetadata}
                         </div>
                         <div
                             data-image-preview-controls=""
-                            className="order-0 ml-auto flex shrink-0 items-center gap-2 max-sm:order-2 max-sm:gap-1"
+                            className="flex max-w-full flex-wrap items-center justify-end gap-1"
                         >
                             <button
                                 type="button"
                                 onClick={() => zoomBy(-IMAGE_SCALE_STEP)}
-                                className="flex h-8 w-8 items-center justify-center rounded bg-white/10 hover:bg-white/20 disabled:opacity-40"
+                                className={PREVIEW_TOOL_BUTTON_CLASS_NAME}
                                 disabled={scale <= MIN_IMAGE_SCALE}
                                 title="Zoom out"
                             >
@@ -423,7 +404,7 @@ export function ImagePreview(props: {
                             <button
                                 type="button"
                                 onClick={resetView}
-                                className="flex h-8 items-center justify-center rounded bg-white/10 px-3 text-sm hover:bg-white/20"
+                                className={PREVIEW_TOOL_BUTTON_CLASS_NAME}
                                 title="Reset zoom"
                             >
                                 {Math.round(scale * 100)}%
@@ -431,7 +412,7 @@ export function ImagePreview(props: {
                             <button
                                 type="button"
                                 onClick={() => zoomBy(IMAGE_SCALE_STEP)}
-                                className="flex h-8 w-8 items-center justify-center rounded bg-white/10 hover:bg-white/20 disabled:opacity-40"
+                                className={PREVIEW_TOOL_BUTTON_CLASS_NAME}
                                 disabled={scale >= MAX_IMAGE_SCALE}
                                 title="Zoom in"
                             >
@@ -442,20 +423,20 @@ export function ImagePreview(props: {
                                     <button
                                         type="button"
                                         onClick={() => showPreview(previewIndex - 1)}
-                                        className="flex h-8 w-8 items-center justify-center rounded bg-white/10 text-lg hover:bg-white/20 disabled:opacity-40"
+                                        className={PREVIEW_TOOL_BUTTON_CLASS_NAME}
                                         disabled={previewIndex === 0}
                                         title="Previous image"
                                         aria-label="Previous image"
                                     >
                                         <ArrowLeftIcon className="h-4 w-4" />
                                     </button>
-                                    <span className="min-w-10 text-center text-xs tabular-nums text-white/70">
+                                    <span className="min-w-10 text-center text-xs tabular-nums text-[var(--app-hint)]">
                                         {previewIndex + 1} / {previewImages.length}
                                     </span>
                                     <button
                                         type="button"
                                         onClick={() => showPreview(previewIndex + 1)}
-                                        className="flex h-8 w-8 items-center justify-center rounded bg-white/10 text-lg hover:bg-white/20 disabled:opacity-40"
+                                        className={PREVIEW_TOOL_BUTTON_CLASS_NAME}
                                         disabled={previewIndex === previewImages.length - 1}
                                         title="Next image"
                                         aria-label="Next image"
@@ -467,12 +448,13 @@ export function ImagePreview(props: {
                         </div>
                     </div>
                     <div
-                        className="relative min-h-0 flex-1 cursor-grab touch-none overflow-hidden active:cursor-grabbing"
+                        className="relative mt-3 min-h-0 flex-1 cursor-grab touch-none overflow-hidden rounded-lg bg-[var(--app-code-bg)] active:cursor-grabbing"
                         onWheel={handleWheel}
                         onPointerDown={handlePointerDown}
                         onPointerMove={handlePointerMove}
                         onPointerUp={handlePointerUp}
                         onPointerCancel={handlePointerUp}
+                        onClick={handleBackdropClick}
                         onDoubleClick={resetView}
                     >
                         <img
@@ -497,20 +479,13 @@ export function ImagePreview(props: {
                             }}
                         />
                     </div>
-                    <div
-                        data-image-preview-info="mobile"
-                        className="hidden min-w-0 shrink-0 items-center gap-2 border-t border-white/10 bg-black/50 px-3 pb-[calc(env(safe-area-inset-bottom)+0.5rem)] pt-2 text-sm max-sm:flex max-sm:gap-1"
-                    >
-                        <span className="min-w-0 flex-1 truncate font-medium">{activePreview.fileName}</span>
-                        {imageMetadata ? (
-                            <span className="shrink-0 whitespace-nowrap text-sm text-white/60">
-                                {imageMetadata}
-                            </span>
-                        ) : null}
-                    </div>
-                    </DialogPrimitive.Content>
-                </DialogPrimitive.Portal>
-            </DialogPrimitive.Root>
+                    {imageMetadata ? (
+                        <div data-image-preview-info="mobile" className="shrink-0 pt-2 text-xs text-[var(--app-hint)] sm:hidden">
+                            {imageMetadata}
+                        </div>
+                    ) : null}
+                </DialogContent>
+            </Dialog>
         </>
     )
 }

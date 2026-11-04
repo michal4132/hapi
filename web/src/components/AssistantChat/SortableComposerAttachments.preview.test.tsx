@@ -1,3 +1,4 @@
+import { I18nProvider } from '@/lib/i18n-context'
 import { AssistantRuntimeProvider, useLocalRuntime, useAuiState, type AssistantRuntime, type AttachmentAdapter, type ChatModelAdapter } from '@assistant-ui/react'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
@@ -39,7 +40,7 @@ function Attachments(props: HarnessProps) {
 function Harness(props: HarnessProps) {
     const runtime = useLocalRuntime(model, { adapters: { attachments: attachmentAdapter } })
     props.runtimeRef.current = runtime
-    return <AssistantRuntimeProvider runtime={runtime}><Attachments {...props} /></AssistantRuntimeProvider>
+    return <I18nProvider><AssistantRuntimeProvider runtime={runtime}><Attachments {...props} /></AssistantRuntimeProvider></I18nProvider>
 }
 
 async function setup() {
@@ -66,19 +67,19 @@ describe('sortable composer image preview with the real attachment runtime', () 
             await composer.addAttachment(new File(['attachment'], name, { type }))
         })
         expect(screen.queryByTestId('attachment-drag-handle')).not.toBeInTheDocument()
-        expect(screen.getByRole('button', { name: 'Remove attachment' })).toBeInTheDocument()
+        expect(screen.getByRole('button', { name: 'Remove attachment', hidden: true })).toBeInTheDocument()
 
         await act(async () => {
             await composer.addAttachment(new File(['second'], 'second.txt', { type: 'text/plain' }))
         })
         expect(screen.getAllByTestId('attachment-drag-handle')).toHaveLength(2)
-        expect(screen.getAllByRole('button', { name: 'Remove attachment' })).toHaveLength(2)
+        expect(screen.getAllByRole('button', { name: 'Remove attachment', hidden: true })).toHaveLength(2)
 
         const second = container.querySelector('[data-hapi-composer-attachment-id="second.txt"]')!
-        await act(async () => fireEvent.click(within(second as HTMLElement).getByRole('button', { name: 'Remove attachment' })))
+        await act(async () => fireEvent.click(within(second as HTMLElement).getByRole('button', { name: 'Remove attachment', hidden: true })))
         expect(screen.queryByTestId('attachment-drag-handle')).not.toBeInTheDocument()
         expect(composer.getState().attachments.map((attachment) => attachment.name)).toEqual([name])
-        await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Remove attachment' })))
+        await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Remove attachment', hidden: true })))
         expect(composer.getState().attachments).toHaveLength(0)
     })
 
@@ -129,8 +130,8 @@ describe('sortable composer image preview with the real attachment runtime', () 
         const onReorder = vi.fn()
         rerender(<Harness runtimeRef={runtimeRef} order={['second.png', 'first.png']} onReorder={onReorder} />)
         expect(screen.getByRole('dialog', { name: 'first.png' })).toBeInTheDocument()
-        fireEvent.keyDown(window, { key: 'Escape' })
-        fireEvent.keyDown(screen.getByRole('button', { name: 'Reorder attachment first.png' }), { key: 'ArrowLeft' })
+        fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+        fireEvent.keyDown(screen.getByRole('button', { name: 'Reorder attachment first.png', hidden: true }), { key: 'ArrowLeft' })
         expect(onReorder).toHaveBeenCalledWith('first.png', 'second.png', 'before')
         expect(Array.from(container.querySelectorAll<HTMLElement>('[data-hapi-composer-attachment-id]')).map((el) => el.dataset.hapiComposerAttachmentId)).toEqual(['second.png', 'first.png'])
     })

@@ -1,6 +1,10 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { fireEvent, render as baseRender, screen, within, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { ImagePreview } from './ImagePreview'
+import { I18nProvider } from '@/lib/i18n-context'
+import type { ReactNode } from 'react'
+
+function render(ui: ReactNode) { return baseRender(ui, { wrapper: I18nProvider }) }
 
 function renderGallery() {
     render(
@@ -117,12 +121,12 @@ describe('ImagePreview gallery navigation', () => {
 
         const dialog = screen.getByRole('dialog', { name: 'First image' })
         expect(within(dialog).getAllByRole('button').map((button) => button.getAttribute('title'))).toEqual([
-            'Close',
             'Zoom out',
             'Reset zoom',
             'Zoom in',
             'Previous image',
             'Next image',
+            'Close',
         ])
         expect(within(dialog).getAllByRole('button')
             .map((button) => button.querySelector('svg')?.getAttribute('class'))
@@ -146,19 +150,18 @@ describe('ImagePreview gallery navigation', () => {
         expect(image).toHaveClass('max-h-full', 'max-w-full')
         const desktopInfo = dialog.querySelector('[data-image-preview-info="desktop"]')
         expect(desktopInfo).not.toBeNull()
-        expect(desktopInfo).toHaveClass('flex', 'flex-1', 'items-center', 'max-sm:hidden')
-        expect(desktopInfo).toHaveTextContent('first.png')
+        expect(desktopInfo).toHaveClass('hidden', 'sm:block')
+        expect(within(dialog).getByRole('heading', { name: 'first.png' })).toBeVisible()
         const mobileInfo = dialog.querySelector('[data-image-preview-info="mobile"]')
         expect(mobileInfo).not.toBeNull()
-        expect(mobileInfo).toHaveClass('hidden', 'max-sm:flex', 'border-t')
+        expect(mobileInfo).toHaveClass('sm:hidden')
         const imageMetadata = within(desktopInfo as HTMLElement).getByText('1200 × 700 px · 1.5 KB')
         expect(imageMetadata).toBeInTheDocument()
-        expect(imageMetadata).toHaveClass('shrink-0', 'text-sm', 'text-white/60')
-        expect(imageMetadata.parentElement).toHaveClass('items-center', 'text-sm')
-        expect(imageMetadata.parentElement).toHaveAttribute('data-image-preview-info', 'desktop')
-        expect(dialog).toHaveClass('fixed', 'inset-0', 'flex-col')
+        expect(imageMetadata).toHaveAttribute('data-image-preview-info', 'desktop')
+        expect(dialog).toHaveClass('fixed', 'flex-col', 'max-w-[1440px]', 'rounded-xl')
+        expect(within(dialog).getByRole('button', { name: 'Close' })).toHaveClass('right-3', 'top-3', 'sm:right-5', 'sm:top-5')
         expect(within(dialog).getByRole('button', { name: 'Zoom out' }).parentElement).toHaveAttribute('data-image-preview-controls', '')
-        expect(within(dialog).getByRole('button', { name: 'Zoom out' }).parentElement).toHaveClass('max-sm:order-2', 'max-sm:gap-1')
+        expect(within(dialog).getByRole('button', { name: 'Zoom out' }).parentElement).toHaveClass('flex-wrap', 'gap-1')
         expect(within(dialog).getByText('1 / 2')).toBeInTheDocument()
         expect(within(dialog).getByRole('button', { name: 'Previous image' })).toBeDisabled()
 
@@ -167,11 +170,21 @@ describe('ImagePreview gallery navigation', () => {
         const nextDialog = screen.getByRole('dialog', { name: 'Second image' })
         const nextDesktopInfo = nextDialog.querySelector('[data-image-preview-info="desktop"]')
         expect(nextDesktopInfo).not.toBeNull()
-        expect(nextDesktopInfo).toHaveTextContent('second.png')
+        expect(within(nextDialog).getByRole('heading', { name: 'second.png' })).toBeVisible()
         expect(nextDesktopInfo).toHaveTextContent('2 KB')
         expect(within(nextDialog).getByText('2 / 2')).toBeInTheDocument()
         expect(within(nextDialog).getByRole('img', { name: 'Second image' })).toHaveAttribute('src', '/second.png')
         expect(within(nextDialog).getByRole('button', { name: 'Next image' })).toBeDisabled()
+    })
+
+    it('closes with Escape and restores focus to the original thumbnail', async () => {
+        renderGallery()
+        const trigger = screen.getByRole('button', { name: /first image/i })
+        fireEvent.click(trigger)
+        expect(screen.getByRole('dialog')).toBeVisible()
+        fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+        await waitFor(() => expect(trigger).toHaveFocus())
     })
 
     it('supports left and right arrow keys', () => {

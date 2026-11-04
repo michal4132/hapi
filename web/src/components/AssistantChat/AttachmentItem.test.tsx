@@ -115,8 +115,7 @@ describe('AttachmentItem', () => {
 
         const dialog = screen.getByRole('dialog', { name: 'zoom-me.png' })
         expect(dialog).toBeInTheDocument()
-        expect(within(dialog).getByRole('img', { name: 'zoom-me.png' })).toBeInTheDocument()
-        expect(document.querySelectorAll('img[alt="zoom-me.png"]')).toHaveLength(2)
+        expect(screen.getAllByRole('img', { name: 'zoom-me.png', hidden: true })).toHaveLength(2)
     })
 
     it('keeps non-image attachments in the filename chip layout', () => {
