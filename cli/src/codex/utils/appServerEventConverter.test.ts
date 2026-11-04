@@ -218,7 +218,10 @@ describe('AppServerEventConverter', () => {
             command_source: 'agent'
         }]);
 
-        converter.handleNotification('item/commandExecution/outputDelta', { itemId: 'cmd-1', delta: 'ok' });
+        expect(converter.handleNotification('item/commandExecution/outputDelta', { itemId: 'cmd-1', delta: 'ok' })).toEqual([{
+            type: 'exec_command_progress', call_id: 'cmd-1', output: 'ok',
+            input: { command: 'ls', command_actions: commandActions, command_source: 'agent' }
+        }]);
         const completed = converter.handleNotification('item/completed', {
             item: {
                 id: 'cmd-1',
@@ -239,6 +242,59 @@ describe('AppServerEventConverter', () => {
             exit_code: 0,
             duration_ms: 42
         }]);
+    });
+
+    it('preserves repeated output chunks and ignores late output after completion', () => {
+        const converter = new AppServerEventConverter();
+        converter.handleNotification('item/started', { item: { id: 'cmd', type: 'commandExecution', command: 'echo' } });
+        converter.handleNotification('item/commandExecution/outputDelta', { itemId: 'cmd', delta: 'tick\n' });
+        expect(converter.handleNotification('item/commandExecution/outputDelta', { itemId: 'cmd', delta: 'tick\n' }))
+            .toEqual([{ type: 'exec_command_progress', call_id: 'cmd', input: { command: 'echo' }, output: 'tick\ntick\n' }]);
+        expect(converter.handleNotification('item/completed', { item: { id: 'cmd', type: 'commandExecution', exitCode: 0 } }))
+            .toEqual([expect.objectContaining({ type: 'exec_command_end', output: 'tick\ntick\n' })]);
+        expect(converter.handleNotification('item/commandExecution/outputDelta', { itemId: 'cmd', delta: 'late' })).toEqual([]);
+        converter.reset();
+        converter.handleNotification('item/started', { item: { id: 'cmd', type: 'commandExecution', command: 'echo' } });
+        expect(converter.handleNotification('item/commandExecution/outputDelta', { itemId: 'cmd', delta: 'fresh' }))
+            .toEqual([expect.objectContaining({ type: 'exec_command_progress', output: 'fresh' })]);
+    });
+
+    it('continues live output from an active history snapshot', () => {
+        const converter = new AppServerEventConverter();
+        expect(converter.handleNotification('item/started', {
+            item: { id: 'cmd', type: 'commandExecution', command: 'echo', aggregatedOutput: 'before reconnect\n' }
+        })).toEqual([
+            { type: 'exec_command_begin', call_id: 'cmd', command: 'echo' },
+            { type: 'exec_command_progress', call_id: 'cmd', input: { command: 'echo' }, output: 'before reconnect\n' }
+        ]);
+        expect(converter.handleNotification('item/commandExecution/outputDelta', { itemId: 'cmd', delta: 'after\n' }))
+            .toEqual([expect.objectContaining({ output: 'before reconnect\nafter\n' })]);
+    });
+
+    it.each([
+        { snapshot: 'before\nduring\n', deltas: ['during\n'], expected: 'before\nduring\n' },
+        { snapshot: 'before\nduring\n', deltas: ['during\n', 'after\n'], expected: 'before\nduring\nafter\n' },
+        { snapshot: 'before\n', deltas: ['after\n'], expected: 'before\nafter\n' },
+        { snapshot: 'before\nduring\nafter\n', deltas: ['during\n'], expected: 'before\nduring\nafter\n' },
+        { snapshot: 'before\ntick\ntick\n', deltas: ['tick\n', 'tick\n', 'after\n'], expected: 'before\ntick\ntick\nafter\n' },
+    ])('reconciles pre-history deltas with $snapshot', ({ snapshot, deltas, expected }) => {
+        const converter = new AppServerEventConverter();
+        for (const delta of deltas) {
+            expect(converter.handleNotification('item/commandExecution/outputDelta', { itemId: 'cmd', delta })).toEqual([]);
+        }
+        const start = { item: { id: 'cmd', type: 'commandExecution', command: 'run', aggregatedOutput: snapshot } };
+        expect(converter.handleNotification('item/started', start)).toContainEqual(expect.objectContaining({
+            type: 'exec_command_progress', output: expected,
+        }));
+        // An older replay cannot remove the live tail; identical new chunks
+        // remain real output, even when they repeat the snapshot's last line.
+        converter.handleNotification('item/started', start);
+        for (let count = 1; count <= 2; count++) {
+            expect(converter.handleNotification('item/commandExecution/outputDelta', { itemId: 'cmd', delta: 'tick\n' }))
+                .toEqual([expect.objectContaining({ output: expected + 'tick\n'.repeat(count) })]);
+        }
+        expect(converter.handleNotification('item/completed', { item: { id: 'cmd', type: 'commandExecution', exitCode: 0 } }))
+            .toEqual([expect.objectContaining({ output: expected + 'tick\ntick\n' })]);
     });
 
     it('preserves command identity when completion arrives without a start', () => {

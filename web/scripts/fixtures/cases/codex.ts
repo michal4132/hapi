@@ -63,6 +63,26 @@ export const codexCases: FixtureCase[] = [
             } } }
         }))
     })),
+    ...([false, true] as const).map((completed): FixtureCase => ({
+        name: completed ? 'codex-child-command-progress-completed' : 'codex-child-command-progress-running',
+        description: 'Child command snapshots update one running tool per agent, even with shared call IDs. Completion replaces progress and rejects late snapshots.',
+        messages: [
+            ['first', { type: 'tool-call', name: 'CodexBash', callId: 'cmd', input: { command: 'run' } }],
+            ['second', { type: 'tool-call', name: 'CodexBash', callId: 'cmd', input: { command: 'run' } }],
+            ['first', { type: 'tool-call', name: 'CodexBash', callId: 'cmd', progress: { stdout: 'one\n' } }],
+            ['second', { type: 'tool-call', name: 'CodexBash', callId: 'cmd', progress: { stdout: 'other\n' } }],
+            ['first', { type: 'tool-call', name: 'CodexBash', callId: 'cmd', progress: { stdout: 'one\ntwo\n' } }],
+            ...(completed ? [
+                ['first', { type: 'tool-call-result', callId: 'cmd', output: { stdout: 'final\n' } }],
+                ['first', { type: 'tool-call', name: 'CodexBash', callId: 'cmd', progress: { stdout: 'stale\n' } }],
+            ] : []),
+        ].map(([agentId, message], index) => wireMessage({
+            id: `child-output-${index}`, seq: index + 1, createdAt: T0 + index * 1000,
+            content: { role: 'agent', content: { type: 'codex', data: {
+                type: 'agent-run-trace', agentId, cardId: `codex-agent:${agentId}`, message,
+            } } },
+        })),
+    })),
     ...([false, true] as const).map((imported): FixtureCase => ({
         name: imported ? 'codex-imported-duration-rejected' : 'codex-persisted-round-duration-tail',
         description: 'A completed Codex tail contains duration metadata without its initiating user row. Imported history cannot supply trusted timing. Metadata adds no visible chat row or duplicate usage.',

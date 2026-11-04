@@ -42,6 +42,31 @@ function makeAgentMessage(text: string, overrides?: Partial<TracedMessage>): Tra
 }
 
 describe('reduceTimeline', () => {
+    it('keeps live child-command snapshots separate and lets completion replace them', () => {
+        const trace = (agentId: string, id: string, message: Record<string, unknown>): TracedMessage => ({
+            id, localId: null, createdAt: 1000, isSidechain: false, role: 'event',
+            content: { type: 'agent-run-trace', agentId, cardId: `codex-agent:${agentId}`, message },
+        } as TracedMessage);
+        const command = { type: 'tool-call', name: 'CodexBash', callId: 'cmd', input: { command: 'run' } };
+        const messages = [
+            trace('first', 'start', command),
+            trace('second', 'other-start', command),
+            trace('first', 'progress-1', { ...command, progress: { stdout: 'one\n' } }),
+            trace('second', 'other-progress', { ...command, progress: { stdout: 'other\n' } }),
+            trace('first', 'progress-2', { ...command, progress: { stdout: 'one\ntwo\n' } }),
+        ];
+        const children = (input: TracedMessage[]) => reduceTimeline(input, makeContext()).blocks
+            .flatMap(block => block.kind === 'tool-call' ? block.children : [])
+            .filter(block => block.kind === 'tool-call');
+        expect(children(messages).map(block => block.tool)).toEqual([
+            expect.objectContaining({ id: 'codex-agent:first:call:cmd', state: 'running', result: { stdout: 'one\ntwo\n' } }),
+            expect.objectContaining({ id: 'codex-agent:second:call:cmd', state: 'running', result: { stdout: 'other\n' } }),
+        ]);
+        messages.push(trace('first', 'end', { type: 'tool-call-result', callId: 'cmd', output: { stdout: 'final\n' } }));
+        messages.push(trace('first', 'late', { ...command, progress: { stdout: 'stale\n' } }));
+        expect(children(messages)[0].tool).toMatchObject({ state: 'completed', result: { stdout: 'final\n' } });
+    });
+
     it('renders user text as user-text block', () => {
         const text = 'Hello, this is a normal message'
         const { blocks } = reduceTimeline([makeUserMessage(text)], makeContext())

@@ -1,8 +1,10 @@
 import type { AgentFlavor } from '@hapi/protocol';
 import type { AgentBackend, AgentMessage, AgentSessionConfig, FormElicitationRequest, FormElicitationResponse, PermissionRequest, PermissionResponse, PromptContent } from '@/agent/types';
+import { commandOutputPreview } from '@/agent/toolProgress';
 import { asString, isObject } from '@hapi/protocol';
 import { AcpStdioTransport, isAcpIndeterminateError, type AcpStderrError } from './AcpStdioTransport';
 import { AcpMessageHandler, type AcpTextChunkMode } from './AcpMessageHandler';
+import { AcpTerminalManager, type AcpTerminalOutput } from './AcpTerminalManager';
 import { ACP_SESSION_UPDATE_TYPES, OPENCODE_CHILD_SESSION_UPDATES, OPENCODE_CHILD_UPDATE_METHOD } from './constants';
 import { thinkingHintFromSessionUpdate } from './shouldBumpThinkingFromSessionUpdate';
 import {
@@ -165,6 +167,12 @@ export class AcpSdkBackend implements AgentBackend {
     private autoPermissionModeEnabled: boolean | null = null;
     private messageHandler: AcpMessageHandler | null = null;
     private activeSessionId: string | null = null;
+    private readonly sessionDirectories = new Map<string, string>();
+    private terminals: AcpTerminalManager | null = null;
+    private readonly terminalOutputs = new Map<string, { sessionId: string; snapshot: AcpTerminalOutput }>();
+    private readonly terminalTools = new Map<string, {
+        sessionId: string; toolCallId: string; ids: string[]; handler: AcpMessageHandler;
+    }>();
     private initializeResult: AcpInitializeResult | null = null;
     private initializeInFlight: Promise<void> | null = null;
     private initializeRetryAbort: AbortController | null = null;
@@ -271,6 +279,8 @@ export class AcpSdkBackend implements AgentBackend {
         /** Advertise support for ACP compaction updates and their structured summary. */
         sessionCompaction?: boolean;
         onSessionUpdate?: (sessionId: string, update: unknown) => void;
+        /** Opt in for agents whose shell tools delegate execution through ACP terminals. */
+        terminals?: boolean;
         textChunkMode?: AcpTextChunkMode;
         flavor?: AgentFlavor;
         /**
@@ -283,6 +293,30 @@ export class AcpSdkBackend implements AgentBackend {
         this.toolCallLifetimeStore = options.toolCallLifetimeStore === undefined
             ? defaultToolCallLifetimeStore()
             : options.toolCallLifetimeStore;
+    }
+
+    private createTerminalManager(): AcpTerminalManager {
+        return new AcpTerminalManager({
+            sessionCwd: id => this.sessionDirectories.get(id),
+            env: this.options.env,
+            authorize: async (id, command) => {
+                const response = await this.handlePermissionRequest({
+                    sessionId: command.sessionId,
+                    toolCall: { toolCallId: id, title: 'Bash', kind: 'execute', rawInput: {
+                        command: [command.command, ...command.args], cwd: command.cwd, env: command.env,
+                    } },
+                    options: [
+                        { optionId: 'allow', name: 'Allow once', kind: 'allow_once' },
+                        { optionId: 'reject', name: 'Reject', kind: 'reject_once' },
+                    ],
+                }, id);
+                if (!isObject(response) || !isObject(response.outcome)
+                    || response.outcome.outcome !== 'selected' || response.outcome.optionId !== 'allow') {
+                    throw new Error('Terminal execution was not approved');
+                }
+            },
+            onOutput: (sessionId, id, snapshot) => this.handleTerminalOutput(sessionId, id, snapshot),
+        });
     }
 
     async initialize(): Promise<void> {
@@ -320,6 +354,7 @@ export class AcpSdkBackend implements AgentBackend {
         }
 
         this.transport = transport;
+        if (this.options.terminals) this.terminals = this.createTerminalManager();
 
         this.transport.onNotification((method, params) => {
             this.handleNotification(method, params);
@@ -332,6 +367,14 @@ export class AcpSdkBackend implements AgentBackend {
         this.transport.registerRequestHandler('session/request_permission', async (params, requestId) => {
             return await this.handlePermissionRequest(params, requestId);
         });
+        if (this.terminals) {
+            const terminals = this.terminals;
+            this.transport.registerRequestHandler('terminal/create', params => terminals.create(params));
+            this.transport.registerRequestHandler('terminal/output', async params => terminals.output(params));
+            this.transport.registerRequestHandler('terminal/wait_for_exit', params => terminals.waitForExit(params));
+            this.transport.registerRequestHandler('terminal/kill', params => terminals.kill(params));
+            this.transport.registerRequestHandler('terminal/release', params => terminals.release(params));
+        }
 
         if (this.options.elicitationForm) {
             this.transport.registerRequestHandler('elicitation/create', async (params) => {
@@ -344,7 +387,7 @@ export class AcpSdkBackend implements AgentBackend {
                 protocolVersion: 1,
                 clientCapabilities: {
                     fs: { readTextFile: false, writeTextFile: false },
-                    terminal: false,
+                    terminal: Boolean(this.terminals),
                     ...(this.options.sessionCompaction ? { session: { compaction: {} } } : {}),
                     ...(this.options.elicitationForm ? { elicitation: { form: {} } } : {}),
                     _meta: {
@@ -544,6 +587,7 @@ export class AcpSdkBackend implements AgentBackend {
         }
 
         this.setActiveSessionId(sessionId);
+        this.sessionDirectories.set(sessionId, config.cwd);
         this.captureSessionMetadata(sessionId, response);
         return sessionId;
     }
@@ -571,6 +615,7 @@ export class AcpSdkBackend implements AgentBackend {
         const loadedSessionId = isObject(response) ? asString(response.sessionId) : null;
         const sessionId = loadedSessionId ?? config.sessionId;
         this.setActiveSessionId(sessionId);
+        this.sessionDirectories.set(sessionId, config.cwd);
         this.captureSessionMetadata(sessionId, response);
         return sessionId;
     }
@@ -614,6 +659,7 @@ export class AcpSdkBackend implements AgentBackend {
         const resumedSessionId = isObject(response) ? asString(response.sessionId) : null;
         const sessionId = resumedSessionId ?? config.sessionId;
         this.setActiveSessionId(sessionId);
+        this.sessionDirectories.set(sessionId, config.cwd);
         this.captureSessionMetadata(sessionId, response);
         return sessionId;
     }
@@ -1047,6 +1093,7 @@ export class AcpSdkBackend implements AgentBackend {
         // The agent keeps waiting on an unanswered form until its request is
         // answered, so cancelling the prompt must settle the form too.
         this.settlePendingElicitations(sessionId);
+        await this.terminals?.cancelSession(sessionId);
     }
 
     /**
@@ -1377,6 +1424,11 @@ export class AcpSdkBackend implements AgentBackend {
             }
         }
         if (!this.transport) return;
+        this.sessionDirectories.clear();
+        for (const pending of this.pendingPermissions.values()) pending.resolve({ outcome: { outcome: 'cancelled' } });
+        this.pendingPermissions.clear();
+        await this.terminals?.close();
+        this.terminals = null;
         for (const timer of this.sessionInfoRefreshTimers.values()) {
             clearTimeout(timer);
         }
@@ -1389,6 +1441,8 @@ export class AcpSdkBackend implements AgentBackend {
         }
         this.childHandlers.clear();
         const recordSessionId = this.activeSessionId;
+        this.terminalTools.clear();
+        this.terminalOutputs.clear();
         this.childEmitSink = null;
         this.messageHandler?.drainBuffers();
         this.messageHandler = null;
@@ -1675,7 +1729,7 @@ export class AcpSdkBackend implements AgentBackend {
         const echoedText = this.userMessageChunkListener ? userMessageChunkText(update) : null;
         this.sessionUpdateQueue = this.sessionUpdateQueue
             .then(async () => {
-                await handler?.handleUpdate(update);
+                if (handler) await handler.handleUpdate(this.resolveTerminalContent(sessionId, update, handler));
                 if (echoedText !== null) {
                     handler?.drainBuffers();
                     this.userMessageChunkListener?.(echoedText);
@@ -1687,6 +1741,50 @@ export class AcpSdkBackend implements AgentBackend {
                     error instanceof Error ? error.message : String(error)
                 );
             });
+    }
+
+    private terminalToolOutput(ids: string[], sessionId: string): { stdout: string; exitCode?: number } {
+        const snapshots = ids.map(id => this.terminalOutputs.get(id))
+            .filter(entry => entry?.sessionId === sessionId).map(entry => entry!.snapshot);
+        const exitCode = snapshots.length === 1 ? snapshots[0].exitStatus?.exitCode : undefined;
+        return { stdout: snapshots.map(snapshot => snapshot.output).join(''),
+            ...(typeof exitCode === 'number' ? { exitCode } : {}) };
+    }
+
+    private handleTerminalOutput(sessionId: string, id: string, snapshot: AcpTerminalOutput): void {
+        this.terminalOutputs.set(id, { sessionId, snapshot });
+        const tool = this.terminalTools.get(id);
+        if (!tool || tool.sessionId !== sessionId) return;
+        const output = this.terminalToolOutput(tool.ids, sessionId);
+        this.sessionUpdateQueue = this.sessionUpdateQueue.then(() => {
+            tool.handler.updateToolProgress(tool.toolCallId, { ...output, stdout: commandOutputPreview(output.stdout) });
+        });
+    }
+
+    private resolveTerminalContent(sessionId: string | null, update: unknown, handler: AcpMessageHandler): unknown {
+        if (!this.terminals || !sessionId || !isObject(update)
+            || (update.sessionUpdate !== ACP_SESSION_UPDATE_TYPES.toolCall && update.sessionUpdate !== ACP_SESSION_UPDATE_TYPES.toolCallUpdate)
+            || typeof update.toolCallId !== 'string') return update;
+        const previous = [...this.terminalTools.values()].find(tool => tool.sessionId === sessionId
+            && tool.toolCallId === update.toolCallId && tool.handler === handler);
+        const content = Array.isArray(update.content) ? update.content : null;
+        const ids = content ? content.flatMap(block => isObject(block) && block.type === 'terminal' && typeof block.terminalId === 'string'
+            && this.terminalOutputs.get(block.terminalId)?.sessionId === sessionId ? [block.terminalId] : [])
+            : previous?.ids ?? [];
+        for (const id of previous?.ids ?? []) this.terminalTools.delete(id);
+        if (ids.length === 0) return update;
+        const output = this.terminalToolOutput(ids, sessionId);
+        const completed = update.status === 'completed' || update.status === 'failed';
+        for (const id of ids) {
+            if (completed) {
+                this.terminalTools.delete(id);
+                this.terminalOutputs.delete(id);
+            } else {
+                this.terminalTools.set(id, { sessionId, toolCallId: update.toolCallId, ids, handler });
+            }
+        }
+        return { ...update, rawOutput: update.rawOutput ?? (completed
+            ? output : { ...output, stdout: commandOutputPreview(output.stdout) }) };
     }
 
     private notifyAgentActivity(update: unknown): void {

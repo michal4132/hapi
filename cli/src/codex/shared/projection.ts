@@ -3,6 +3,7 @@ import { CodexGenerationLedger } from '../utils/codexGenerationLedger';
 import { createHash } from 'node:crypto';
 import type { ApiSessionClient } from '@/api/apiSession';
 import { normalizeSessionDisplayTitle } from '@/agent/sessionDisplayRename';
+import { commandOutputPreview, ToolProgressBatcher } from '@/agent/toolProgress';
 import { registerGeneratedImageFromPath } from '@/modules/common/generatedImages';
 import { AppServerEventConverter } from '../utils/appServerEventConverter';
 import { record, string } from './gateway';
@@ -55,6 +56,7 @@ export class SharedCodexProjection {
     private readonly roundDuration = new CodexRoundDuration();
     private readonly generation = new CodexGenerationLedger();
     private readonly emitted = new Set<string>();
+    private readonly commandProgress = new ToolProgressBatcher();
     private readonly turns = new Map<string, string>();
     private readonly turnModels = new Map<string, string>();
     // Unlike transcript emission, title side effects survive reset/replay.
@@ -78,7 +80,7 @@ export class SharedCodexProjection {
     // Transport replay clears emission state, not child ordering: queued native
     // events can drain before the replacement snapshot arrives. Reverted native
     // history uses a new projection/view instead of this reconnect path.
-    reset(): void { this.converter = new AppServerEventConverter(); this.emitted.clear(); this.generation.reset(); }
+    reset(): void { this.commandProgress.clear(); this.converter = new AppServerEventConverter(); this.emitted.clear(); this.generation.reset(); }
 
     /**
      * Hub-only reconnect variant: replay final history with stable IDs, but
@@ -87,7 +89,7 @@ export class SharedCodexProjection {
      * Only an app-server reconnect may drop the ledger (reset), because the
      * resumed turn re-announces itself and re-measures from its own start.
      */
-    resetAfterHubReconnect(): void { this.converter = new AppServerEventConverter(); this.emitted.clear(); }
+    resetAfterHubReconnect(): void { this.commandProgress.clear(); this.converter = new AppServerEventConverter(); this.emitted.clear(); }
     private send(body: Record<string, unknown>, key: string): void {
         if (this.emitted.has(key)) return;
         this.emitted.add(key);
@@ -232,7 +234,18 @@ export class SharedCodexProjection {
             else if (event.type === 'agent_reasoning') send({ type: 'reasoning', message: event.text }, key);
             else if (event.type === 'exec_command_begin' && callId) {
                 send({ type: 'tool-call', name: 'CodexBash', callId, input: event }, key);
+            } else if (event.type === 'exec_command_progress' && callId && typeof event.output === 'string') {
+                const output = event.output;
+                this.commandProgress.queue(callId, () => {
+                    // Bound live snapshots and coalesce bursts; the final native
+                    // result remains authoritative and is never shortened here.
+                    const stdout = commandOutputPreview(output);
+                    const revision = createHash('sha256').update(stdout).digest('hex');
+                    send({ type: 'tool-call', name: 'CodexBash', callId, input: event.input,
+                        progress: { stdout } }, `${key}:${revision}`);
+                });
             } else if (event.type === 'exec_command_end' && callId) {
+                this.commandProgress.cancel(callId);
                 const failed = ['failed', 'cancelled', 'canceled', 'declined', 'interrupted'].includes(String(event.status))
                     || (typeof event.exit_code === 'number' && event.exit_code !== 0)
                     || Boolean(event.error);

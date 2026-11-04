@@ -26,5 +26,6 @@ export function createKimiBackend(): AcpSdkBackend {
         flavor: 'kimi',
         textChunkMode: 'delta',
         configOptionUpdates: true,
+        terminals: true,
     });
 }

@@ -129,6 +129,11 @@ terminal attached later does not stop them. **End session** archives the
 selected conversation. See [Codex usage and limits](../docs/guide/codex-shared-sessions.md)
 for details.
 
+Shared Codex command cards stream output while commands run. Output bursts are
+coalesced into live snapshots; long previews show the latest output, and completion
+replaces the preview with Codex's final result. Active history snapshots restore
+the partial output when reconnecting.
+
 ### Answer local Claude prompts from HAPI
 
 In a local Claude session started by `hapi claude`, main-session `AskUserQuestion`

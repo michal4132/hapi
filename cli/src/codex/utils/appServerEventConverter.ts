@@ -482,6 +482,28 @@ function buildCollabAgentOutput(item: Record<string, unknown>, toolName: string)
     };
 }
 
+/** Reconcile a history snapshot with the live output observed so far. */
+function mergeCommandSnapshot(snapshot: string, buffered: string): string {
+    if (buffered.startsWith(snapshot)) return buffered;
+    if (!buffered || snapshot.includes(buffered)) return snapshot;
+    // Find the longest suffix of the snapshot matching the start of the live
+    // buffer. Anything after that overlap was received after the snapshot.
+    // Use a prefix table so large, repetitive command output stays linear.
+    const prefix = new Uint32Array(buffered.length);
+    let matched = 0;
+    for (let index = 1; index < buffered.length; index++) {
+        while (matched > 0 && buffered[index] !== buffered[matched]) matched = prefix[matched - 1];
+        if (buffered[index] === buffered[matched]) matched++;
+        prefix[index] = matched;
+    }
+    matched = 0;
+    for (let index = Math.max(0, snapshot.length - buffered.length); index < snapshot.length; index++) {
+        while (matched > 0 && snapshot[index] !== buffered[matched]) matched = prefix[matched - 1];
+        if (snapshot[index] === buffered[matched]) matched++;
+    }
+    return snapshot + buffered.slice(matched);
+}
+
 export class AppServerEventConverter {
     private readonly agentMessageBuffers = new Map<string, string>();
     private readonly reasoningBuffers = new Map<string, string>();
@@ -490,13 +512,20 @@ export class AppServerEventConverter {
     private readonly fileChangeMeta = new Map<string, Record<string, unknown>>();
     private readonly completedAgentMessageItems = new Set<string>();
     private readonly completedReasoningItems = new Set<string>();
+    private readonly completedCommandItems = new Set<string>();
     private readonly reasoningSectionBreakKeys = new Set<string>();
     private readonly lastAgentMessageDeltaByItemId = new Map<string, string>();
     private readonly lastReasoningDeltaByItemId = new Map<string, string>();
-    private readonly lastCommandOutputDeltaByItemId = new Map<string, string>();
     private readonly rawAgentToolCallIds = new Set<string>();
     private readonly rawAgentToolNames = new Map<string, string>();
     private readonly announcedCompactionStarts = new Set<string>();
+
+    private commandProgress(itemId: string): ConvertedEvent | null {
+        const input = this.commandMeta.get(itemId);
+        const output = this.commandOutputBuffers.get(itemId);
+        if (!input || !output || this.completedCommandItems.has(itemId)) return null;
+        return { type: 'exec_command_progress', call_id: itemId, input, output };
+    }
 
     private handleWrappedCodexEvent(paramsRecord: Record<string, unknown>): ConvertedEvent[] | null {
         const msg = asRecord(paramsRecord.msg);
@@ -943,13 +972,11 @@ export class AppServerEventConverter {
             const itemId = extractItemId(paramsRecord);
             const delta = asString(paramsRecord.delta ?? paramsRecord.text ?? paramsRecord.output ?? paramsRecord.stdout);
             if (itemId && delta) {
-                const lastDelta = this.lastCommandOutputDeltaByItemId.get(itemId);
-                if (lastDelta === delta) {
-                    return events;
-                }
-                this.lastCommandOutputDeltaByItemId.set(itemId, delta);
+                if (this.completedCommandItems.has(itemId)) return events;
                 const prev = this.commandOutputBuffers.get(itemId) ?? '';
                 this.commandOutputBuffers.set(itemId, prev + delta);
+                const progress = this.commandProgress(itemId);
+                if (progress) events.push(scoped(progress));
             }
             return events;
         }
@@ -1055,11 +1082,20 @@ export class AppServerEventConverter {
                     if (startedAtMs !== null) meta.started_at_ms = startedAtMs;
                     this.commandMeta.set(itemId, meta);
 
+                    // Before history arrives, buffered deltas are a suffix, not
+                    // the beginning of the command. Preserve the snapshot's prefix
+                    // and any newer tail without duplicating their overlap.
+                    const snapshot = asString(item.aggregatedOutput ?? item.aggregated_output);
+                    const buffered = this.commandOutputBuffers.get(itemId) ?? '';
+                    if (snapshot !== null) this.commandOutputBuffers.set(itemId, mergeCommandSnapshot(snapshot, buffered));
+
                     events.push(scoped({
                         type: 'exec_command_begin',
                         call_id: itemId,
                         ...meta
                     }));
+                    const progress = this.commandProgress(itemId);
+                    if (progress) events.push(scoped(progress));
                 }
 
                 if (method === 'item/completed') {
@@ -1092,7 +1128,7 @@ export class AppServerEventConverter {
 
                     this.commandMeta.delete(itemId);
                     this.commandOutputBuffers.delete(itemId);
-                    this.lastCommandOutputDeltaByItemId.delete(itemId);
+                    this.completedCommandItems.add(itemId);
                 }
 
                 return events;
@@ -1252,10 +1288,10 @@ export class AppServerEventConverter {
         this.fileChangeMeta.clear();
         this.completedAgentMessageItems.clear();
         this.completedReasoningItems.clear();
+        this.completedCommandItems.clear();
         this.reasoningSectionBreakKeys.clear();
         this.lastAgentMessageDeltaByItemId.clear();
         this.lastReasoningDeltaByItemId.clear();
-        this.lastCommandOutputDeltaByItemId.clear();
         this.rawAgentToolCallIds.clear();
         this.rawAgentToolNames.clear();
         this.announcedCompactionStarts.clear();

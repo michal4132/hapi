@@ -530,6 +530,7 @@ export class AcpMessageHandler {
     // The agent's own tool name and args by call id (agy sends `name`/`args`
     // on every tool_call and tool_call_update).
     private readonly nativeTools = new Map<string, { nativeName: string; nativeArgs: unknown }>();
+    private readonly completedToolCalls = new Set<string>();
     private acceptingUpdates = true;
     private bufferedText = '';
     // Stable stream id for a text segment that has already been emitted by an
@@ -1037,6 +1038,7 @@ export class AcpMessageHandler {
             name,
             input,
             status,
+            ...(update.rawOutput !== undefined ? { progress: update.rawOutput } : {}),
             ...(asString(update.title) ? { title: asString(update.title)! } : {}),
             ...(asString(update.kind) ? { kind: asString(update.kind)! } : {}),
             ...this.nativeToolFields(toolCallId, update)
@@ -1054,6 +1056,8 @@ export class AcpMessageHandler {
             ...(asString(update.kind) ? { kind: asString(update.kind)! } : {}),
             ...this.nativeToolFields(toolCallId, update)
         };
+        const progress = status !== 'completed' && status !== 'failed' && update.rawOutput !== undefined
+            ? { progress: update.rawOutput } : {};
 
         const cursorDiff = status === 'completed' && this.options.flavor === 'cursor'
             ? hoistCursorDiffInput(update.content, update.rawInput, existing)
@@ -1080,6 +1084,7 @@ export class AcpMessageHandler {
                 name,
                 input,
                 status,
+                ...progress,
                 ...presentation
             });
         } else if (existing) {
@@ -1121,12 +1126,14 @@ export class AcpMessageHandler {
                     name,
                     input,
                     status,
+                    ...progress,
                     ...presentation
                 });
             }
         }
 
         if (status === 'completed' || status === 'failed') {
+            this.completedToolCalls.add(toolCallId);
             // For Gemini ACP kind=edit tools: when the completed update carries a
             // diff content block, hoist it into a Claude-shaped input so the
             // existing Write/Edit web views receive the right shape. The name is
@@ -1161,6 +1168,13 @@ export class AcpMessageHandler {
                 status: status === 'failed' ? 'failed' : 'completed'
             });
         }
+    }
+
+    /** Output from a client-owned ACP terminal attached to this tool call. */
+    updateToolProgress(toolCallId: string, progress: unknown): void {
+        const tool = this.toolCalls.get(toolCallId);
+        if (!this.acceptingUpdates || !tool || this.completedToolCalls.has(toolCallId)) return;
+        this.onMessage({ type: 'tool_call', id: toolCallId, ...tool, status: 'in_progress', progress });
     }
 
     private selectToolNameForUpdate(existingName: string | null, derivedName: DerivedToolName): string {

@@ -55,6 +55,55 @@ vi.mock('../utils/buildHapiMcpBridge', () => ({ buildHapiMcpBridge: async () => 
 // Explicit opt-in: installed official binary, entirely isolated CODEX_HOME, mock Responses API only.
 describe.skipIf(process.env.HAPI_RUN_SHARED_CODEX_TESTS !== '1')('installed Codex shared runtime', () => {
     afterEach(() => { vi.unstubAllEnvs(); state.sessions.clear(); state.beforeBootstrap = undefined; });
+    it('streams native command output before the command completes', async () => {
+        const directory = await mkdtemp('/tmp/hapi-shared-output-'); state.home = directory;
+        const configDirectory = join(directory, 'codex'); const cwd = join(directory, 'work');
+        await mkdir(configDirectory); await mkdir(cwd);
+        let requests = 0;
+        const http = createServer((request, response) => {
+            if (!request.url?.endsWith('/responses')) { response.writeHead(404).end(); return; }
+            request.resume();
+            request.on('end', () => {
+                const id = randomUUID();
+                const item = ++requests === 1
+                    ? { type: 'function_call', call_id: 'call_stream', name: 'exec_command', arguments: JSON.stringify({
+                        cmd: "printf 'first\\n'; sleep 2; printf 'second\\n'; sleep 2; printf 'done\\n'", yield_time_ms: 10_000
+                    }) }
+                    : { type: 'message', role: 'assistant', id: `msg_${id}`, content: [{ type: 'output_text', text: 'MOCK DONE' }] };
+                const events = [{ type: 'response.created', response: { id } }, { type: 'response.output_item.done', item },
+                    { type: 'response.completed', response: { id, usage: { input_tokens: 0, output_tokens: 0, total_tokens: 0 } } }];
+                response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+                response.end(events.map(event => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(''));
+            });
+        });
+        await new Promise<void>(resolve => http.listen(0, '127.0.0.1', resolve));
+        const port = (http.address() as { port: number }).port;
+        await writeFile(join(configDirectory, 'config.toml'), `model = "gpt-6.1-sol"\nmodel_provider = "mock_provider"\ncheck_for_update_on_startup = false\n[model_providers.mock_provider]\nname = "Isolated mock"\nbase_url = "http://127.0.0.1:${port}/v1"\nwire_api = "responses"\nrequires_openai_auth = false\nsupports_websockets = false\nrequest_max_retries = 0\nstream_max_retries = 0\n[analytics]\nenabled = false\n[feedback]\nenabled = false\n`);
+        vi.stubEnv('CODEX_HOME', configDirectory);
+        const { runSharedRuntime } = await import('./runtime');
+        let ready!: (value: import('./runtime').RuntimeReady) => void;
+        const readiness = new Promise<import('./runtime').RuntimeReady>(resolve => { ready = resolve; });
+        const abort = new AbortController();
+        const running = runSharedRuntime({ workingDirectory: cwd, permissionMode: 'yolo' }, ready, abort.signal);
+        try {
+            const { sessionId } = await Promise.race([readiness, running.then(() => { throw new Error('Runtime stopped before ready'); })]);
+            const session = state.sessions.get(sessionId)!;
+            session.user?.({ content: { text: 'Run the streaming command' } }, 'stream-prompt');
+            const progress = () => session.messages.map(record).filter(body => body.type === 'tool-call' && body.progress);
+            const results = () => session.messages.map(record).filter(body => body.type === 'tool-call-result');
+            // The installed engine can omit startup output from its live deltas.
+            // Verify a later chunk arrives while running, then the complete result.
+            await vi.waitFor(() => expect(progress().some(body => String(record(body.progress).stdout).includes('second\n'))).toBe(true), { timeout: 15_000 });
+            expect(results()).toHaveLength(0);
+            await vi.waitFor(() => expect(results()).toHaveLength(1), { timeout: 5000 });
+            expect(results()[0]).toMatchObject({ callId: progress()[0].callId, output: { stdout: 'first\nsecond\ndone\n' }, is_error: false });
+            expect(new Set(progress().map(body => body.callId)).size).toBe(1);
+        } finally {
+            abort.abort(); await running.catch(() => {});
+            await new Promise<void>(resolve => http.close(() => resolve()));
+            await rm(directory, { recursive: true, force: true, maxRetries: 3 });
+        }
+    }, 30_000);
     it('projects native async questions and delivers answers during generation and after completion', async () => {
         const home = await mkdtemp('/tmp/hapi-shared-async-'); state.home = home;
         const ch = join(home, 'codex'); const cwd = join(home, 'work'); await mkdir(ch); await mkdir(cwd);

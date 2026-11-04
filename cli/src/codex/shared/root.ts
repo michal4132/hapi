@@ -912,6 +912,8 @@ export class SharedCodexRoot {
             await this.client.disconnect();
             if (this.host.attached) { await this.work.catch(() => {}); await Promise.allSettled([...this.controls]); }
             await this.notifications; await this.queue?.flush(); this.bridge?.server.stop();
+            this.projection?.reset();
+            for (const projection of this.children.values()) projection.reset();
             if (archived) this.session.updateMetadata(metadata => ({ ...metadata, lifecycleState: 'archived', lifecycleStateSince: Date.now() }));
             // Inactive is resumable; uploads referenced by pending input must survive.
             this.session.sendSessionDeath(undefined, { preserveUploads: !archived });

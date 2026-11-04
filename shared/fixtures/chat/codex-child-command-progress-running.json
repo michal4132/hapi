@@ -1,0 +1,286 @@
+{
+    "description": "Child command snapshots update one running tool per agent, even with shared call IDs. Completion replaces progress and rejects late snapshots.",
+    "expected": {
+        "blocks": [
+            {
+                "children": [
+                    {
+                        "createdAt": 1755000000000,
+                        "id": "codex-agent:first:call:cmd",
+                        "kind": "tool-call",
+                        "localId": null,
+                        "tool": {
+                            "id": "codex-agent:first:call:cmd",
+                            "input": {
+                                "command": "run"
+                            },
+                            "name": "CodexBash",
+                            "result": {
+                                "stdout": "one\ntwo\n"
+                            },
+                            "state": "running"
+                        }
+                    }
+                ],
+                "createdAt": 1755000000000,
+                "id": "codex-agent:first",
+                "kind": "tool-call",
+                "localId": null,
+                "tool": {
+                    "id": "codex-agent:first",
+                    "input": {
+                        "agentId": "first",
+                        "agentStatus": "running",
+                        "statusText": "Running"
+                    },
+                    "name": "CodexAgent",
+                    "state": "running"
+                }
+            },
+            {
+                "children": [
+                    {
+                        "createdAt": 1755000001000,
+                        "id": "codex-agent:second:call:cmd",
+                        "kind": "tool-call",
+                        "localId": null,
+                        "tool": {
+                            "id": "codex-agent:second:call:cmd",
+                            "input": {
+                                "command": "run"
+                            },
+                            "name": "CodexBash",
+                            "result": {
+                                "stdout": "other\n"
+                            },
+                            "state": "running"
+                        }
+                    }
+                ],
+                "createdAt": 1755000001000,
+                "id": "codex-agent:second",
+                "kind": "tool-call",
+                "localId": null,
+                "tool": {
+                    "id": "codex-agent:second",
+                    "input": {
+                        "agentId": "second",
+                        "agentStatus": "running",
+                        "statusText": "Running"
+                    },
+                    "name": "CodexAgent",
+                    "state": "running"
+                }
+            }
+        ],
+        "hasReadyEvent": false,
+        "latestUsage": null,
+        "visibleBlocks": [
+            {
+                "children": [
+                    {
+                        "createdAt": 1755000000000,
+                        "id": "codex-agent:first:call:cmd",
+                        "kind": "tool-call",
+                        "localId": null,
+                        "tool": {
+                            "id": "codex-agent:first:call:cmd",
+                            "input": {
+                                "command": "run"
+                            },
+                            "name": "CodexBash",
+                            "result": {
+                                "stdout": "one\ntwo\n"
+                            },
+                            "state": "running"
+                        }
+                    }
+                ],
+                "createdAt": 1755000000000,
+                "id": "codex-agent:first",
+                "kind": "tool-call",
+                "localId": null,
+                "tool": {
+                    "id": "codex-agent:first",
+                    "input": {
+                        "agentId": "first",
+                        "agentStatus": "running",
+                        "statusText": "Running"
+                    },
+                    "name": "CodexAgent",
+                    "state": "running"
+                }
+            },
+            {
+                "children": [
+                    {
+                        "createdAt": 1755000001000,
+                        "id": "codex-agent:second:call:cmd",
+                        "kind": "tool-call",
+                        "localId": null,
+                        "tool": {
+                            "id": "codex-agent:second:call:cmd",
+                            "input": {
+                                "command": "run"
+                            },
+                            "name": "CodexBash",
+                            "result": {
+                                "stdout": "other\n"
+                            },
+                            "state": "running"
+                        }
+                    }
+                ],
+                "createdAt": 1755000001000,
+                "id": "codex-agent:second",
+                "kind": "tool-call",
+                "localId": null,
+                "tool": {
+                    "id": "codex-agent:second",
+                    "input": {
+                        "agentId": "second",
+                        "agentStatus": "running",
+                        "statusText": "Running"
+                    },
+                    "name": "CodexAgent",
+                    "state": "running"
+                }
+            }
+        ]
+    },
+    "fixtureVersion": 1,
+    "input": {
+        "agentState": null,
+        "messages": [
+            {
+                "content": {
+                    "content": {
+                        "data": {
+                            "agentId": "first",
+                            "cardId": "codex-agent:first",
+                            "message": {
+                                "callId": "cmd",
+                                "input": {
+                                    "command": "run"
+                                },
+                                "name": "CodexBash",
+                                "type": "tool-call"
+                            },
+                            "type": "agent-run-trace"
+                        },
+                        "type": "codex"
+                    },
+                    "role": "agent"
+                },
+                "createdAt": 1755000000000,
+                "id": "child-output-0",
+                "localId": null,
+                "seq": 1
+            },
+            {
+                "content": {
+                    "content": {
+                        "data": {
+                            "agentId": "second",
+                            "cardId": "codex-agent:second",
+                            "message": {
+                                "callId": "cmd",
+                                "input": {
+                                    "command": "run"
+                                },
+                                "name": "CodexBash",
+                                "type": "tool-call"
+                            },
+                            "type": "agent-run-trace"
+                        },
+                        "type": "codex"
+                    },
+                    "role": "agent"
+                },
+                "createdAt": 1755000001000,
+                "id": "child-output-1",
+                "localId": null,
+                "seq": 2
+            },
+            {
+                "content": {
+                    "content": {
+                        "data": {
+                            "agentId": "first",
+                            "cardId": "codex-agent:first",
+                            "message": {
+                                "callId": "cmd",
+                                "name": "CodexBash",
+                                "progress": {
+                                    "stdout": "one\n"
+                                },
+                                "type": "tool-call"
+                            },
+                            "type": "agent-run-trace"
+                        },
+                        "type": "codex"
+                    },
+                    "role": "agent"
+                },
+                "createdAt": 1755000002000,
+                "id": "child-output-2",
+                "localId": null,
+                "seq": 3
+            },
+            {
+                "content": {
+                    "content": {
+                        "data": {
+                            "agentId": "second",
+                            "cardId": "codex-agent:second",
+                            "message": {
+                                "callId": "cmd",
+                                "name": "CodexBash",
+                                "progress": {
+                                    "stdout": "other\n"
+                                },
+                                "type": "tool-call"
+                            },
+                            "type": "agent-run-trace"
+                        },
+                        "type": "codex"
+                    },
+                    "role": "agent"
+                },
+                "createdAt": 1755000003000,
+                "id": "child-output-3",
+                "localId": null,
+                "seq": 4
+            },
+            {
+                "content": {
+                    "content": {
+                        "data": {
+                            "agentId": "first",
+                            "cardId": "codex-agent:first",
+                            "message": {
+                                "callId": "cmd",
+                                "name": "CodexBash",
+                                "progress": {
+                                    "stdout": "one\ntwo\n"
+                                },
+                                "type": "tool-call"
+                            },
+                            "type": "agent-run-trace"
+                        },
+                        "type": "codex"
+                    },
+                    "role": "agent"
+                },
+                "createdAt": 1755000004000,
+                "id": "child-output-4",
+                "localId": null,
+                "seq": 5
+            }
+        ],
+        "options": {
+            "hasMoreMessages": false
+        }
+    },
+    "name": "codex-child-command-progress-running"
+}

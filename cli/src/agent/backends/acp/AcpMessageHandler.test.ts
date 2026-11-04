@@ -120,6 +120,25 @@ describe('AcpMessageHandler', () => {
         expect(result.output).toEqual({ stdout: 'ok\n' });
     });
 
+    it('streams raw output without treating streamed arguments as command output', async () => {
+        const messages: AgentMessage[] = [];
+        const handler = new AcpMessageHandler(message => messages.push(message));
+        await handler.handleUpdate({ sessionUpdate: 'tool_call', toolCallId: 'bash', title: 'Bash', kind: 'execute',
+            rawInput: { command: 'echo ok' }, status: 'in_progress',
+            content: [{ type: 'content', content: { type: 'text', text: '{"command":"echo ok"}' } }] });
+        expect(messages[0]).not.toHaveProperty('progress');
+        await handler.handleUpdate({ sessionUpdate: 'tool_call_update', toolCallId: 'bash',
+            status: 'in_progress', rawOutput: { stdout: 'ok\n' } });
+        expect(messages.at(-1)).toMatchObject({ type: 'tool_call', id: 'bash',
+            input: { command: 'echo ok' }, progress: { stdout: 'ok\n' } });
+        await handler.handleUpdate({ sessionUpdate: 'tool_call_update', toolCallId: 'bash',
+            status: 'completed', rawOutput: { stdout: 'ok\n', exitCode: 0 } });
+        const count = messages.length;
+        handler.updateToolProgress('bash', { stdout: 'late output' });
+        expect(messages).toHaveLength(count);
+        expect(messages.at(-1)).toMatchObject({ type: 'tool_result', output: { stdout: 'ok\n', exitCode: 0 } });
+    });
+
     it('preserves intra-turn interleave order: text → tool_call → tool_result', () => {
         const messages: AgentMessage[] = [];
         const handler = new AcpMessageHandler((message) => messages.push(message));

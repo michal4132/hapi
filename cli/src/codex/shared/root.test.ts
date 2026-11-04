@@ -241,6 +241,34 @@ describe('externally attached root', () => {
 });
 
 describe('native readiness after Hub reconnect', () => {
+    it('keeps output received while reconnect history is loading', async () => {
+        const f = await fixture();
+        vi.useFakeTimers();
+        let release!: () => void;
+        const pendingRead = new Promise<void>(resolve => { release = resolve; });
+        const original = f.root.client.request.bind(f.root.client);
+        const read = vi.spyOn(f.root.client, 'request').mockImplementation(async (method, params) => {
+            if (method === 'thread/read' && (params as { includeTurns?: boolean }).includeTurns) await pendingRead;
+            return original(method, params);
+        });
+        f.native.thread.turns = [{ id: 'turn', status: 'inProgress', items: [{
+            id: 'cmd', type: 'commandExecution', command: 'run', status: 'inProgress',
+            aggregatedOutput: 'before\nduring\n',
+        }] }];
+        f.reconnect();
+        await vi.waitFor(() => expect(read).toHaveBeenCalledWith('thread/read', { threadId: 'thread', includeTurns: true }));
+        f.native.notify('item/commandExecution/outputDelta', { threadId: 'thread', turnId: 'turn', itemId: 'cmd', delta: 'during\n' });
+        await f.drain();
+        release();
+        await f.root.refresh();
+        f.native.notify('item/commandExecution/outputDelta', { threadId: 'thread', turnId: 'turn', itemId: 'cmd', delta: 'after\n' });
+        await f.drain();
+        await vi.advanceTimersByTimeAsync(250);
+        expect(f.send.mock.calls.map(([body]) => body).filter(body => body.progress)).toEqual([
+            expect.objectContaining({ callId: 'cmd', progress: { stdout: 'before\nduring\nafter\n' } }),
+        ]);
+    });
+
     it('replays readiness only after an activated root revalidates native history', async () => {
         const f = await fixture()
         f.reconnect()

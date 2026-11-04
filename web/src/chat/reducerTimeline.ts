@@ -314,6 +314,7 @@ function normalizeTraceMessage(
                 id: callId,
                 name: asString(data.name) ?? 'unknown',
                 input: data.input,
+                ...('progress' in data ? { progress: data.progress } : {}),
                 description: null,
                 uuid: traceId,
                 parentUUID: null

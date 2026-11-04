@@ -217,6 +217,7 @@ private func normalizeTraceMessage(
             name: asString(data["name"]) ?? "unknown",
             input: data["input"],
             description: nil,
+            progress: data["progress"],
             uuid: traceId,
             parentUUID: nil
         ))]))]

@@ -319,6 +319,8 @@ private fun normalizeTraceMessage(
                             id = callId,
                             name = asString(data["name"]) ?: "unknown",
                             input = data["input"],
+                            hasProgress = data.containsKey("progress"),
+                            progress = data["progress"],
                             description = null,
                             uuid = traceId,
                             parentUUID = null,
