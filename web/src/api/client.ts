@@ -246,6 +246,20 @@ export function apiErrorMessage(error: unknown, fallback: string): string {
     return parseErrorDisplay(error.body ?? '') ?? error.code?.trim() ?? fallback
 }
 
+function httpErrorMessage(response: Response, body: string): string {
+    // Proxies may replace an API response with an HTML error document. Keep
+    // that body on ApiError for diagnostics without dumping markup in the UI.
+    const html = response.headers.get('content-type')?.toLowerCase().includes('text/html')
+        || /^\s*(?:<!doctype\s+html\b|<html\b)/i.test(body)
+    if (html) {
+        if (response.status === 502 || response.status === 503 || response.status === 504) {
+            return `The server is temporarily unavailable (HTTP ${response.status}). Please try again.`
+        }
+        return `HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ''}`
+    }
+    return `HTTP ${response.status} ${response.statusText}: ${body}`
+}
+
 export class ApiError extends Error {
     status: number
     code?: string
@@ -326,7 +340,7 @@ export class ApiClient {
             const body = await res.text().catch(() => '')
             const code = parseErrorCode(body)
             throw new ApiError(
-                `HTTP ${res.status} ${res.statusText}: ${body}`,
+                httpErrorMessage(res, body),
                 res.status,
                 code,
                 body || undefined

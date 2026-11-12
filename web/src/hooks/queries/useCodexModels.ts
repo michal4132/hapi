@@ -4,6 +4,12 @@ import { ApiError, type ApiClient } from '@/api/client'
 import type { CodexModelSummary } from '@/types/api'
 import { queryKeys } from '@/lib/query-keys'
 
+function shouldRetryModelDiscovery(failureCount: number, error: unknown): boolean {
+    return failureCount < 2 && error instanceof ApiError
+        && error.code !== RPC_TARGET_MISSING_ERROR_CODE
+        && (error.status === 502 || error.status === 503 || error.status === 504)
+}
+
 export function useCodexModels(args: {
     api: ApiClient | null
     sessionId?: string | null
@@ -32,7 +38,7 @@ export function useCodexModels(args: {
         },
         enabled: Boolean(enabled && machineId && !preferSession),
         staleTime: 30_000,
-        retry: false,
+        retry: shouldRetryModelDiscovery,
     })
 
     // Legacy sessions use the shared machine catalog. A shared session uses
@@ -64,7 +70,7 @@ export function useCodexModels(args: {
         },
         enabled: Boolean(preferSession || useLegacySessionFallback),
         staleTime: 30_000,
-        retry: false,
+        retry: shouldRetryModelDiscovery,
     })
     const query = preferSession || useLegacySessionFallback ? sessionQuery : machineQuery
 

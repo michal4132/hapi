@@ -628,7 +628,7 @@ export class RpcGateway {
     }
 
     async listCodexModelsForMachine(machineId: string): Promise<RpcListCodexModelsResponse> {
-        return await this.machineRpc(machineId, RPC_METHODS.ListCodexModels, {}, MODEL_LIST_RPC_TIMEOUT_MS) as RpcListCodexModelsResponse
+        return await this.rpcCall(`${machineId}:${RPC_METHODS.ListCodexModels}`, {}, MODEL_LIST_RPC_TIMEOUT_MS, true) as RpcListCodexModelsResponse
     }
 
     async listOpencodeModelVariantsForMachine(machineId: string, cwd?: string | null): Promise<RpcListOpencodeModelVariantsResponse> {
@@ -636,11 +636,11 @@ export class RpcGateway {
     }
 
     async listCodexModelsForSession(sessionId: string): Promise<RpcListCodexModelsResponse> {
-        return await this.sessionRpc(
-            sessionId,
-            RPC_METHODS.ListCodexModels,
+        return await this.rpcCall(
+            `${sessionId}:${RPC_METHODS.ListCodexModels}`,
             {},
-            MODEL_LIST_RPC_TIMEOUT_MS
+            MODEL_LIST_RPC_TIMEOUT_MS,
+            true
         ) as RpcListCodexModelsResponse
     }
 
@@ -895,21 +895,46 @@ export class RpcGateway {
         return await this.rpcCall(`${machineId}:${method}`, params, timeoutMs)
     }
 
-    private async rpcCall(method: string, params: unknown, timeoutMs: number = DEFAULT_RPC_TIMEOUT_MS): Promise<unknown> {
+    private async rpcCall(method: string, params: unknown, timeoutMs: number = DEFAULT_RPC_TIMEOUT_MS, rejectOnTargetLoss = false): Promise<unknown> {
         const socketId = this.rpcRegistry.getSocketIdForMethod(method)
         if (!socketId) {
             throw new RpcTargetMissingError(method, 'handler-not-registered')
         }
 
         const socket = this.io.of('/cli').sockets.get(socketId)
-        if (!socket) {
+        if (!socket || (rejectOnTargetLoss && !socket.connected)) {
             throw new RpcTargetMissingError(method, 'socket-disconnected')
         }
 
-        const response = await socket.timeout(timeoutMs).emitWithAck('rpc-request', {
+        const request = () => socket.timeout(timeoutMs).emitWithAck('rpc-request', {
             method,
             params: JSON.stringify(params)
-        }) as unknown
+        }) as Promise<unknown>
+        let cleanup = () => {}
+        let response: unknown
+        try {
+            // Socket.IO keeps an outstanding acknowledgement waiting until its
+            // timeout after disconnect. Model discovery is a read: report a
+            // vanished target immediately so the caller can use its fallback.
+            // Mutations retain their existing acknowledgement semantics.
+            response = rejectOnTargetLoss ? await new Promise<unknown>((resolve, reject) => {
+                const onDisconnect = () => reject(new RpcTargetMissingError(method, 'socket-disconnected'))
+                const onUnregister = (data: unknown) => {
+                    if (typeof data === 'object' && data !== null && 'method' in data && data.method === method) {
+                        reject(new RpcTargetMissingError(method, 'handler-not-registered'))
+                    }
+                }
+                cleanup = () => {
+                    socket.off('disconnect', onDisconnect)
+                    socket.off('rpc-unregister', onUnregister)
+                }
+                socket.once('disconnect', onDisconnect)
+                socket.on('rpc-unregister', onUnregister)
+                request().then(resolve, reject)
+            }) : await request()
+        } finally {
+            cleanup()
+        }
 
         if (typeof response !== 'string') {
             return response

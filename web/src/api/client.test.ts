@@ -40,6 +40,25 @@ describe('ApiClient error mapping', () => {
         expect(apiErrorMessage(undefined, 'fallback')).toBe('fallback')
     })
 
+    it.each([502, 503, 504])('keeps proxy HTML out of the HTTP %s error message', async (status) => {
+        const body = '<html><head><title>Bad Gateway</title></head><body>openresty</body></html>'
+        fetchMock.mockResolvedValueOnce(new Response(body, { status, headers: { 'content-type': 'text/html' } }))
+        const api = new ApiClient('test-token')
+        await expect(api.getSessionCodexModels('session-1')).rejects.toMatchObject({
+            status,
+            message: `The server is temporarily unavailable (HTTP ${status}). Please try again.`,
+            body,
+        })
+    })
+
+    it('recognizes a proxy HTML document even without an HTML content type', async () => {
+        const body = '\r\n<html><body>502 Bad Gateway</body></html>'
+        fetchMock.mockResolvedValueOnce(new Response(body, { status: 502 }))
+        await expect(new ApiClient('test-token').getMachineCodexModels('machine-1')).rejects.toMatchObject({
+            message: 'The server is temporarily unavailable (HTTP 502). Please try again.', body,
+        })
+    })
+
     it('passes an optional maxBytes bound to session file reads', async () => {
         fetchMock.mockResolvedValueOnce(
             new Response(JSON.stringify({ success: true, content: '' }), { status: 200 })

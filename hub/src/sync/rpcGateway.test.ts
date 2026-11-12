@@ -1,18 +1,21 @@
 import { describe, expect, it } from 'bun:test'
+import { EventEmitter } from 'node:events'
 import type { Server, Socket } from 'socket.io'
 import { getSessionStopPreparationMethod, PERMISSION_REQUEST_NOT_FOUND_MESSAGE, RPC_METHODS } from '@hapi/protocol/rpcMethods'
 import { RpcRegistry } from '../socket/rpcRegistry'
 import { PermissionRequestNotFoundError, RpcGateway, RpcTargetMissingError } from './rpcGateway'
 
-function createGateway() {
+function createGateway(acknowledge?: () => Promise<string>) {
     const timeouts: number[] = []
     const calls: Array<{ method: string; params: string }> = []
-    const socket = {
+    const socket = Object.assign(new EventEmitter(), {
+        connected: true,
         timeout(timeoutMs: number) {
             timeouts.push(timeoutMs)
             return {
                 async emitWithAck(_event: string, payload: { method: string; params: string }) {
                     calls.push(payload)
+                    if (acknowledge) return await acknowledge()
                     if (payload.method.endsWith(':stop-session')) return JSON.stringify({ status: 'already_gone' })
                     if (payload.method.endsWith(':cursor-chat-store-status')) {
                         return JSON.stringify({ onDisk: false, store: null })
@@ -28,7 +31,7 @@ function createGateway() {
                 }
             }
         }
-    }
+    })
 
     const io = {
         of() {
@@ -50,10 +53,69 @@ function createGateway() {
 
     return {
         gateway: new RpcGateway(io, rpcRegistry),
+        socket,
         timeouts,
         calls
     }
 }
+
+describe('Codex model discovery target loss', () => {
+    it.each(['session', 'machine'] as const)('rejects a disconnected %s without waiting for the acknowledgement timeout', async (target) => {
+        const { gateway, socket } = createGateway(() => new Promise(() => {}))
+        const request = target === 'session'
+            ? gateway.listCodexModelsForSession('target')
+            : gateway.listCodexModelsForMachine('target')
+        socket.connected = false
+        socket.emit('disconnect')
+        await expect(request).rejects.toMatchObject({
+            name: 'RpcTargetMissingError', code: 'socket-disconnected'
+        })
+        expect(socket.listenerCount('disconnect')).toBe(0)
+        expect(socket.listenerCount('rpc-unregister')).toBe(0)
+    })
+
+    it('rejects when the requested model handler is removed from a live connection', async () => {
+        const { gateway, socket } = createGateway(() => new Promise(() => {}))
+        const request = gateway.listCodexModelsForSession('session-1')
+        socket.emit('rpc-unregister', { method: 'session-1:listCodexModels' })
+        await expect(request).rejects.toMatchObject({
+            name: 'RpcTargetMissingError', code: 'handler-not-registered'
+        })
+        expect(socket.listenerCount('disconnect')).toBe(0)
+        expect(socket.listenerCount('rpc-unregister')).toBe(0)
+    })
+
+    it('ignores unrelated removals and cleans up after a successful response', async () => {
+        let acknowledge!: (response: string) => void
+        const { gateway, socket } = createGateway(() => new Promise(resolve => { acknowledge = resolve }))
+        const request = gateway.listCodexModelsForSession('session-1')
+        socket.emit('rpc-unregister', { method: 'session-2:listCodexModels' })
+        socket.emit('rpc-unregister', null)
+        acknowledge(JSON.stringify({ success: true, models: [] }))
+        await expect(request).resolves.toEqual({ success: true, models: [] })
+        expect(socket.listenerCount('disconnect')).toBe(0)
+        expect(socket.listenerCount('rpc-unregister')).toBe(0)
+    })
+
+    it('preserves RPC failures and removes listeners', async () => {
+        const error = new Error('model request timed out')
+        const { gateway, socket } = createGateway(async () => { throw error })
+        await expect(gateway.listCodexModelsForSession('session-1')).rejects.toBe(error)
+        expect(socket.listenerCount('disconnect')).toBe(0)
+        expect(socket.listenerCount('rpc-unregister')).toBe(0)
+    })
+
+    it('does not classify a disconnected mutation as safe to retry', async () => {
+        let reject!: (error: Error) => void
+        const { gateway, socket } = createGateway(() => new Promise((_resolve, rejectRequest) => { reject = rejectRequest }))
+        const request = gateway.abortSession('session-1')
+        const error = new Error('acknowledgement timed out')
+        socket.emit('disconnect')
+        expect(socket.listenerCount('disconnect')).toBe(0)
+        reject(error)
+        await expect(request).rejects.toBe(error)
+    })
+})
 
 describe('RpcGateway RPC timeouts', () => {
     it('allows Codex startup and preflight to finish before the outer RPC expires', async () => {

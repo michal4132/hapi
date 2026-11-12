@@ -15,12 +15,50 @@ function wrapper(queryClient: QueryClient) {
 function createQueryClient(): QueryClient {
     return new QueryClient({
         defaultOptions: {
-            queries: { retry: false }
+            queries: { retry: false, retryDelay: 0 }
         }
     })
 }
 
 describe('useCodexModels query scoping', () => {
+    it.each([false, true])('recovers from a proxy failure without changing model source (preferSession=%s)', async (preferSession) => {
+        const discover = vi.fn()
+            .mockRejectedValueOnce(new ApiError('Bad Gateway', 502))
+            .mockResolvedValueOnce({ success: true, models: [{ id: 'recovered', displayName: 'Recovered' }] })
+        const unused = vi.fn()
+        const api = {
+            getSessionCodexModels: preferSession ? discover : unused,
+            getMachineCodexModels: preferSession ? unused : discover,
+        } as unknown as ApiClient
+        const result = renderHook(() => useCodexModels({
+            api, sessionId: 'session-1', machineId: 'machine-1', preferSession, enabled: true,
+        }), { wrapper: wrapper(createQueryClient()) })
+        await waitFor(() => expect(result.result.current.models[0]?.id).toBe('recovered'))
+        expect(result.result.current.error).toBeNull()
+        expect(discover).toHaveBeenCalledTimes(2)
+        expect(unused).not.toHaveBeenCalled()
+    })
+
+    it.each([502, 503, 504])('stops retrying a persistent gateway failure (HTTP %s)', async (status) => {
+        const discover = vi.fn(async () => { throw new ApiError('temporarily unavailable', status) })
+        const result = renderHook(() => useCodexModels({
+            api: { getMachineCodexModels: discover } as unknown as ApiClient,
+            machineId: 'machine-1', enabled: true,
+        }), { wrapper: wrapper(createQueryClient()) })
+        await waitFor(() => expect(result.result.current.error).toBe('temporarily unavailable'))
+        expect(discover).toHaveBeenCalledTimes(3)
+    })
+
+    it.each([403, 500])('does not retry permanent or application errors (HTTP %s)', async (status) => {
+        const discover = vi.fn(async () => { throw new ApiError('model discovery failed', status) })
+        const result = renderHook(() => useCodexModels({
+            api: { getMachineCodexModels: discover } as unknown as ApiClient,
+            machineId: 'machine-1', enabled: true,
+        }), { wrapper: wrapper(createQueryClient()) })
+        await waitFor(() => expect(result.result.current.error).toBe('model discovery failed'))
+        expect(discover).toHaveBeenCalledTimes(1)
+    })
+
     it('uses a shared session connection before machine discovery', async () => {
         const getMachineCodexModels = vi.fn()
         const getSessionCodexModels = vi.fn(async () => ({

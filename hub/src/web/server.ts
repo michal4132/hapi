@@ -617,7 +617,10 @@ export async function startWebServer(options: {
     const server = (Bun.serve as any)({
         hostname: configuration.listenHost,
         port: configuration.listenPort,
-        idleTimeout: Math.max(30, socketHandler.idleTimeout),
+        // Model-discovery RPCs can wait 120s. Keep the HTTP connection alive
+        // long enough to return their result or error instead of resetting it
+        // underneath a reverse proxy, which turns the reset into an HTML 502.
+        idleTimeout: Math.max(150, socketHandler.idleTimeout),
         maxRequestBodySize: Math.max(socketHandler.maxRequestBodySize, 68 * 1024 * 1024),
         websocket: {
             ...originalWsHandler,
