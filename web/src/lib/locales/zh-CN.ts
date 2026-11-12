@@ -830,6 +830,7 @@ export default {
   'media.displayed.file': '展示文件',
   'media.displayed.header': '{label}：{fileName}',
   'media.displayed.unavailable': '{label}不可用：{error}',
+  'media.displayed.timeout': '下载超时，请重试。',
 
   // Tool card
   'tool.askQuestion': '其他',

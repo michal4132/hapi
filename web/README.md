@@ -105,6 +105,10 @@ Tool cards expand in the conversation instead of opening detail dialogs. Only on
 tool card, tool group, image, or context summary can be expanded at a time. Opening
 another collapses the previous one without losing a pending question's draft.
 Expansion follows stable card IDs through history updates and resets per session.
+Images download when their cards open. Collapsed cards do not start downloads;
+stalled downloads stop after a minute and offer Retry.
+Displayed files, videos, and audio use the same collapsible header and spacing;
+their download controls appear inside the expanded card.
 Compact starts commands and file changes collapsed; Detailed initially opens one
 eligible card. The same rule applies inside cards: opening a file diff,
 exploration row, trace, or execution details closes its siblings while

@@ -73,13 +73,14 @@ export function GeneratedImageCard(props: { block: GeneratedImageBlock }) {
     const ctx = useHappyChatContext()
     const { t } = useTranslation()
     const contentId = useId()
-    const [imageExpanded, setImageExpanded] = useChatCardExpansion(`media:${props.block.id}`,
-        isInlineImageMimeType(props.block.mimeType) && ctx.terminalToolDisplayMode === 'detailed')
+    const [expanded, setExpanded] = useChatCardExpansion(`media:${props.block.id}`,
+        ctx.terminalToolDisplayMode === 'detailed')
     const [objectUrl, setObjectUrl] = useState<string | null>(null)
     const [fileSize, setFileSize] = useState<number | undefined>(undefined)
     const [error, setError] = useState<string | null>(null)
     const [imageStyle, setImageStyle] = useState<CSSProperties | undefined>(undefined)
     const [loadMedia, setLoadMedia] = useState(false)
+    const [retryAttempt, setRetryAttempt] = useState(0)
     const objectUrlRef = useRef<string | null>(null)
     const isVideo = isInlineVideoMimeType(props.block.mimeType)
     const isAudio = isInlineAudioMimeType(props.block.mimeType)
@@ -87,10 +88,14 @@ export function GeneratedImageCard(props: { block: GeneratedImageBlock }) {
     const isFile = !isVideo && !isAudio && !isImage
     const mediaLabel = t(inlineMediaLabelKey(props.block.mimeType))
     const mediaHeader = t('media.displayed.header', { label: mediaLabel, fileName: props.block.fileName })
-    const imageState = error ? 'error' : objectUrl ? 'completed' : 'running'
+    const mediaState = error ? 'error' : objectUrl ? 'completed' : 'running'
 
-    // Non-image media can be tens of MB; wait for explicit user intent before downloading.
-    const shouldFetch = isImage || loadMedia
+    // Collapsed history can contain dozens of images. Fetch only opened cards;
+    // keep an accepted download when the user collapses its card again.
+    const shouldFetch = loadMedia
+    useEffect(() => {
+        if (isImage && expanded) setLoadMedia(true)
+    }, [isImage, expanded])
 
     useEffect(() => {
         return () => {
@@ -107,6 +112,13 @@ export function GeneratedImageCard(props: { block: GeneratedImageBlock }) {
         }
 
         let disposed = false
+        let timedOut = false
+        const controller = new AbortController()
+        const timeout = window.setTimeout(() => {
+            timedOut = true
+            setError(t('media.displayed.timeout'))
+            controller.abort()
+        }, 60_000)
 
         if (objectUrlRef.current) {
             URL.revokeObjectURL(objectUrlRef.current)
@@ -117,9 +129,9 @@ export function GeneratedImageCard(props: { block: GeneratedImageBlock }) {
         setImageStyle(undefined)
         setError(null)
 
-        void ctx.api.getGeneratedImageBlob(ctx.sessionId, props.block.imageId)
+        void ctx.api.getGeneratedImageBlob(ctx.sessionId, props.block.imageId, controller.signal)
             .then((blob) => {
-                if (disposed) return
+                if (disposed || timedOut) return
                 const nextObjectUrl = URL.createObjectURL(blob)
                 if (objectUrlRef.current) {
                     URL.revokeObjectURL(objectUrlRef.current)
@@ -139,14 +151,17 @@ export function GeneratedImageCard(props: { block: GeneratedImageBlock }) {
                 }
             })
             .catch((err: unknown) => {
-                if (disposed) return
+                if (disposed || timedOut) return
                 setError(err instanceof Error ? err.message : 'Failed to load inline media')
             })
+            .finally(() => window.clearTimeout(timeout))
 
         return () => {
             disposed = true
+            window.clearTimeout(timeout)
+            controller.abort()
         }
-    }, [ctx.api, ctx.sessionId, props.block.imageId, isImage, shouldFetch])
+    }, [ctx.api, ctx.sessionId, props.block.imageId, isImage, shouldFetch, retryAttempt, t])
 
     return (
         <div
@@ -156,25 +171,23 @@ export function GeneratedImageCard(props: { block: GeneratedImageBlock }) {
             data-hapi-generated-media-file-name={props.block.fileName}
             data-hapi-generated-media-loaded={isFile && objectUrl ? 'true' : undefined}
         >
-            {isImage ? (
-                <CardHeader className="space-y-0 px-3 py-2">
-                    <button type="button" aria-label={mediaHeader} aria-expanded={imageExpanded} aria-controls={contentId}
-                        onClick={() => setImageExpanded(value => !value)}
-                        className="w-full text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-link)]">
-                        <div className="flex items-center gap-2.5">
-                            <span className={cn('flex h-5 w-3 shrink-0 items-center justify-center', toolStatusColorClass(imageState))}
-                                aria-label={imageState === 'completed' ? undefined : t(`toolGroup.rowStatus.${imageState}`)}>
-                                <ToolStatusIcon state={imageState} />
-                            </span>
-                            <ToolCardLabel title={mediaLabel} subtitle={imageExpanded ? null : props.block.fileName} />
-                            {fileSize !== undefined ? <span className="inline-flex h-5 shrink-0 items-center text-xs tabular-nums text-[var(--app-hint)]">{formatFileSize(fileSize)}</span> : null}
-                            <span className="flex h-5 w-5 shrink-0 items-center justify-center text-[var(--app-hint)]"><ToolDisclosureIcon open={imageExpanded} /></span>
-                        </div>
-                    </button>
-                </CardHeader>
-            ) : <div className="truncate px-3 py-2 text-sm font-medium" title={mediaHeader}>{mediaHeader}</div>}
-            <div id={contentId} hidden={isImage && !imageExpanded} className={cn('border-t border-[var(--app-border)]',
-                isImage ? 'bg-[color-mix(in_srgb,var(--app-subtle-bg)_45%,transparent)] px-3 py-2' : 'p-2')}>
+            <CardHeader className="space-y-0 px-3 py-2">
+                <button type="button" aria-label={mediaHeader} aria-expanded={expanded} aria-controls={contentId}
+                    onClick={() => setExpanded(value => !value)}
+                    className="w-full text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-link)]">
+                    <div className="flex items-center gap-2.5">
+                        <span className={cn('flex h-5 w-3 shrink-0 items-center justify-center', shouldFetch ? toolStatusColorClass(mediaState) : 'text-[var(--app-hint)]')}
+                            aria-label={!shouldFetch || mediaState === 'completed' ? undefined : t(`toolGroup.rowStatus.${mediaState}`)}>
+                            {shouldFetch ? <ToolStatusIcon state={mediaState} /> : <FileIcon fileName={props.block.fileName} size={14} />}
+                        </span>
+                        <ToolCardLabel title={mediaLabel} subtitle={expanded && isImage ? null : props.block.fileName} />
+                        {fileSize !== undefined ? <span className="inline-flex h-5 shrink-0 items-center text-xs tabular-nums text-[var(--app-hint)]">{formatFileSize(fileSize)}</span> : null}
+                        <span className="flex h-5 w-5 shrink-0 items-center justify-center text-[var(--app-hint)]"><ToolDisclosureIcon open={expanded} /></span>
+                    </div>
+                </button>
+            </CardHeader>
+            <div id={contentId} hidden={!expanded}
+                className="border-t border-[var(--app-border)] bg-[color-mix(in_srgb,var(--app-subtle-bg)_45%,transparent)] px-3 py-2">
             {objectUrl ? (
                 isVideo ? (
                     <div className="flex min-h-32 min-w-[12rem] items-center justify-center rounded-xl bg-[var(--app-subtle-bg)]">
@@ -197,9 +210,9 @@ export function GeneratedImageCard(props: { block: GeneratedImageBlock }) {
                         href={objectUrl}
                         download={props.block.fileName}
                         data-hapi-generated-media-download="true"
-                        className="flex items-center gap-3 rounded-xl border border-[var(--app-border)] bg-[var(--app-subtle-bg)] px-4 py-3 text-sm font-medium text-[var(--app-fg)]"
+                        className="flex items-center gap-2 rounded-md border border-[var(--app-border)] bg-[var(--app-subtle-bg)] px-3 py-2 text-sm font-medium text-[var(--app-fg)]"
                     >
-                        <FileIcon fileName={props.block.fileName} size={24} />
+                        <FileIcon fileName={props.block.fileName} size={18} />
                         <span className="min-w-0 truncate">Download {props.block.fileName}</span>
                     </a>
                 ) : (
@@ -222,20 +235,24 @@ export function GeneratedImageCard(props: { block: GeneratedImageBlock }) {
                     </div>
                 )
             ) : error ? (
-                <div className="text-sm text-[var(--app-hint)]">
-                    {t('media.displayed.unavailable', { label: mediaLabel, error })}
+                <div className="space-y-2 text-sm text-[var(--app-hint)]">
+                    <div role="status">{t('media.displayed.unavailable', { label: mediaLabel, error })}</div>
+                    <button type="button" onClick={() => setRetryAttempt(value => value + 1)}
+                        className="rounded border border-[var(--app-border)] px-3 py-1 text-[var(--app-fg)] hover:bg-[var(--app-subtle-bg)]">
+                        {t('button.retry')}
+                    </button>
                 </div>
             ) : !isImage && !loadMedia ? (
                 <button
                     type="button"
                     onClick={() => setLoadMedia(true)}
                     data-hapi-generated-media-download={isFile ? 'true' : undefined}
-                    className="flex h-48 w-72 max-w-full items-center justify-center rounded-xl border border-[var(--app-border)] bg-[var(--app-subtle-bg)] text-sm font-medium text-[var(--app-fg)]"
+                    className="inline-flex items-center justify-center rounded-md border border-[var(--app-border)] bg-[var(--app-subtle-bg)] px-3 py-2 text-sm font-medium text-[var(--app-fg)]"
                 >
                     {isVideo ? 'Load video' : isAudio ? 'Load audio' : 'Prepare download'}
                 </button>
             ) : (
-                <div className="h-48 w-72 max-w-full animate-pulse rounded-xl bg-[var(--app-subtle-bg)]" />
+                <div className={cn('max-w-full animate-pulse rounded-md bg-[var(--app-subtle-bg)]', isFile ? 'h-10 w-full' : 'h-48 w-72')} />
             )}
             </div>
         </div>

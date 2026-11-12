@@ -73,7 +73,7 @@ describe('one expanded chat card', () => {
         expect(headers(container).every(header => header.getAttribute('aria-expanded') === 'false')).toBe(true)
     })
 
-    it('shares selection between tools, groups, images, and context summaries', () => {
+    it('shares selection between tools, groups, images, files, and context summaries', () => {
         const tool = command('nested')
         const group: ToolGroupBlock = {
             kind: 'tool-group', id: 'group', createdAt: 1, firstToolId: tool.id, lastToolId: tool.id,
@@ -84,10 +84,12 @@ describe('one expanded chat card', () => {
         }
         const { container } = render(<Chat><Tool block={command('first')} />
             <ToolGroupCard block={group} metadata={null} />{image}
+            <GeneratedImageCard block={{ kind: 'generated-image', id: 'file', localId: null,
+                createdAt: 1, imageId: 'file', fileName: 'export.zip', mimeType: 'application/zip' }} />
             <CompactSummaryCard messageId="summary" delta={null} text="Saved context" />
         </Chat>)
         const toggles = headers(container)
-        expect(toggles).toHaveLength(4)
+        expect(toggles).toHaveLength(5)
         for (const toggle of toggles) {
             fireEvent.click(toggle)
             expect(toggles.filter(header => header.getAttribute('aria-expanded') === 'true')).toEqual([toggle])

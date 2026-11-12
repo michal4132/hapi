@@ -739,6 +739,22 @@ describe('ApiClient auth proxy redirect', () => {
         await expect(api.bridgeModelError('session-1', 'evt-1'))
             .resolves.toEqual({ ok: true, reason: undefined })
     })
+
+    it.each([304, 401])('preserves media cancellation across an HTTP %s follow-up', async status => {
+        fetchMock.mockResolvedValueOnce(new Response(null, { status }))
+            .mockImplementationOnce((_url: string, init: RequestInit) => new Promise((_resolve, reject) => {
+                init.signal!.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
+            }))
+        const controller = new AbortController()
+        const api = new ApiClient('test-token', { onUnauthorized: async () => 'refreshed-token' })
+        const result = expect(api.getGeneratedImageBlob('session-1', 'image-1', controller.signal))
+            .rejects.toMatchObject({ name: 'AbortError' })
+        await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
+        expect(fetchMock.mock.calls[0][1].signal).toBe(controller.signal)
+        expect(fetchMock.mock.calls[1][1].signal).toBe(controller.signal)
+        controller.abort()
+        await result
+    })
 })
 
 it('passes an authentication cancellation signal through the auth proxy transport', async () => {
