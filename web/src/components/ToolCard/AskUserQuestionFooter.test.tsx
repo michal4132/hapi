@@ -131,6 +131,7 @@ describe('AskUserQuestionFooter draft persistence (hapi#1734)', () => {
         await vi.waitFor(() => expect(approvePermission).toHaveBeenCalled())
 
         await vi.waitFor(() => expect(screen.queryByRole('button', { name: 'tool.submit' })).not.toBeInTheDocument())
+        expect(screen.getByRole('status')).toHaveTextContent('tool.questionSubmitted')
 
         // Re-mount the same session/tool pair as if the widget were shown again
         rerender(<SessionKeyedWrapper sessionId="session-A" tool={tool} />)

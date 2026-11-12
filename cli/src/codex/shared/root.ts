@@ -253,7 +253,27 @@ export class SharedCodexRoot {
             const turnId = threadId === this.threadId ? this.currentTurn
                 : string((Array.isArray(thread?.turns) ? thread.turns.map(record) : []).find(turn => turn.status === 'inProgress')?.id);
             const params = { threadId, clientUserMessageId, input: buildUserInputFromMessage(text) };
-            await this.client.request(turnId ? 'turn/steer' : 'turn/start', { ...params, ...(turnId ? { expectedTurnId: turnId } : {}) });
+            if (turnId) {
+                try {
+                    await this.client.request('turn/steer', { ...params, expectedTurnId: turnId });
+                    return;
+                } catch (error) {
+                    // The turn can finish before its completion reaches this
+                    // client. Only this definite rejection permits queueing;
+                    // a timeout/disconnect may already have delivered the answer.
+                    if (isIndeterminateError(error) || !(error instanceof Error) || error.message !== 'no active turn to steer') throw error;
+                    if (threadId === this.threadId && this.currentTurn === turnId) {
+                        this.turnRevision++; this.currentTurn = undefined; this.alive();
+                    }
+                }
+            }
+            // The native queue owns the idle/running race. turn/start could
+            // replace a turn another frontend started after our observation.
+            if (threadId === this.threadId) await this.queue.enqueue(clientUserMessageId, params.input, true);
+            else {
+                await this.client.request('thread/queue/add', params);
+                await this.client.request('thread/queue/start', { threadId }).catch(() => {});
+            }
         })();
         this.controls.add(operation);
         try { await operation; } finally { this.controls.delete(operation); }

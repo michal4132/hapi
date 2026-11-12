@@ -872,6 +872,7 @@ export default {
   'tool.semanticTitle.query': '查询',
   'tool.submit': '提交',
   'tool.questionNoLongerActive': '此问题已不再有效。',
+  'tool.questionSubmitted': '已提交，等待确认。',
   'tool.submitting': '提交中…',
   'tool.questionSkipped': '已跳过问题',
   'tool.skip': '跳过',

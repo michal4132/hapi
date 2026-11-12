@@ -37,6 +37,7 @@ vi.mock('../codexAppServerClient', () => ({
             if (method === 'thread/read' || method === 'thread/resume') return { ...this.settings, thread: structuredClone(this.thread) };
             if (method === 'thread/list') return { data: [] };
             if (method === 'thread/queue/list') return { data: this.queue };
+            if (method === 'thread/queue/start') return {};
             if (method === 'thread/settings/update') {
                 this.settings = { ...this.settings, ...params };
                 this.notify?.('thread/settings/updated', { threadId: 'thread', threadSettings: this.settings });
@@ -56,7 +57,7 @@ vi.mock('../codexAppServerClient', () => ({
             throw new Error(`Unexpected request: ${method}`);
         }
     },
-    isIndeterminateError: () => false
+    isIndeterminateError: (error: unknown) => (error as { indeterminate?: boolean } | null)?.indeterminate === true
 }));
 vi.mock('../utils/buildHapiMcpBridge', () => ({ buildHapiMcpBridge: vi.fn(async () => ({
     mcpServers: {}, server: { stop() {} }
@@ -367,7 +368,7 @@ describe('async question delivery', () => {
         await f.drain();
         const q = asyncQuestionsForItem('thread', item)[0];
         expect(f.state().requests![q.id].tool).toBe('request_user_input');
-        const method = active ? 'turn/steer' : 'turn/start';
+        const method = active ? 'turn/steer' : 'thread/queue/add';
         const original = f.root.client.request.bind(f.root.client);
         const request = vi.spyOn(f.root.client, 'request').mockImplementation(async (name, params) => {
             if (name !== method) return original(name, params);
@@ -375,7 +376,7 @@ describe('async question delivery', () => {
             f.native.notify('item/completed', { threadId: 'thread', turnId: 'answer-turn', item: {
                 type: 'userMessage', id: 'native-answer', clientId: p.clientUserMessageId, content: p.input
             } });
-            return {};
+            return active ? {} : original(name, params);
         });
         try {
             await f.rpc.get(RPC_METHODS.Permission)!({ id: q.id, approved: true, answers: { [q.questionItemId]: ['Web'] } });
@@ -401,6 +402,49 @@ describe('async question delivery', () => {
         await after.root.refresh();
         expect(after.state().requests?.[q.id]).toBeUndefined();
         expect(after.state().completedRequests?.[q.id]).toMatchObject({ status: 'canceled', decision: 'denied' });
+    });
+
+    it('queues an answer once after a definite no-active-turn rejection and waits for native consumption', async () => {
+        const f = await fixture(); await f.root.activate();
+        f.native.notify('turn/started', { threadId: 'thread', turn: { id: 'finished' } });
+        f.native.notify('item/completed', { threadId: 'thread', turnId: 'finished', item });
+        await f.drain();
+        const q = asyncQuestionsForItem('thread', item)[0];
+        const original = f.root.client.request.bind(f.root.client);
+        const request = vi.spyOn(f.root.client, 'request').mockImplementation(async (method, params) => {
+            if (method === 'turn/steer') throw new Error('no active turn to steer');
+            return original(method, params);
+        });
+        await f.rpc.get(RPC_METHODS.Permission)!({ id: q.id, approved: true, answers: { [q.questionItemId]: ['Web'] } });
+        expect(request.mock.calls.filter(([method]) => method === 'thread/queue/add')).toHaveLength(1);
+        expect(request.mock.calls.some(([method]) => method === 'turn/start')).toBe(false);
+        expect(f.state().steeringActive).toBe(false);
+        expect(f.state().requests![q.id]).toBeDefined();
+        const queued = f.native.queue[0];
+        expect(queued.clientUserMessageId).toBe(`${q.id}:answer`);
+        f.native.notify('item/completed', { threadId: 'thread', turnId: 'next', item: {
+            type: 'userMessage', id: 'answer', clientId: queued.clientUserMessageId, content: queued.input
+        } });
+        await f.drain();
+        expect(f.state().requests![q.id]).toBeUndefined();
+        expect(f.state().completedRequests![q.id].status).toBe('resolved');
+    });
+
+    it.each([
+        { message: 'Connection lost', indeterminate: true },
+        { message: 'no active turn to steer', indeterminate: true },
+        { message: 'expected active turn id mismatch', indeterminate: false },
+    ])('does not enqueue another answer after $message (indeterminate: $indeterminate)', async failure => {
+        const f = await fixture(); await f.root.activate();
+        f.native.notify('turn/started', { threadId: 'thread', turn: { id: 'turn' } });
+        f.native.notify('item/completed', { threadId: 'thread', turnId: 'turn', item });
+        await f.drain();
+        const q = asyncQuestionsForItem('thread', item)[0];
+        const error = Object.assign(new Error(failure.message), { indeterminate: failure.indeterminate });
+        vi.spyOn(f.root.client, 'request').mockRejectedValue(error);
+        await expect(f.rpc.get(RPC_METHODS.Permission)!({ id: q.id, approved: true, answers: { [q.questionItemId]: ['Web'] } })).rejects.toBe(error);
+        expect(f.native.queue).toHaveLength(0);
+        expect(f.state().requests![q.id]).toBeDefined();
     });
 
     it('retains unanswered questions across turn completion and native reconnect', async () => {

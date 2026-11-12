@@ -748,6 +748,7 @@ export default {
   'tool.semanticTitle.query': 'Запрос',
   'tool.submit': 'Отправить',
   'tool.questionNoLongerActive': 'Этот вопрос больше не активен.',
+  'tool.questionSubmitted': 'Отправлено — ожидается подтверждение.',
   'tool.submitting': 'Отправка…',
   'tool.questionSkipped': 'Вопрос пропущен',
   'tool.skip': 'Пропустить',

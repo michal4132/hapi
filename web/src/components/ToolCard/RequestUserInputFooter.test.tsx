@@ -96,7 +96,20 @@ describe('RequestUserInputFooter', () => {
         await waitFor(() => expect(screen.queryByRole('button', { name: 'tool.submit' })).not.toBeInTheDocument())
         rerender(<RequestUserInputFooter {...props} tool={{ ...props.tool }} />)
         expect(screen.queryByRole('button', { name: 'tool.submit' })).not.toBeInTheDocument()
+        expect(screen.getByRole('status')).toHaveTextContent('tool.questionSubmitted')
         expect(approvePermission).toHaveBeenCalledTimes(1)
+    })
+
+    it('keeps the answer and controls when the hub rejects a failed native submission', async () => {
+        const { approvePermission, props } = renderFooter()
+        approvePermission.mockRejectedValueOnce(new Error('no active turn to steer'))
+        fireEvent.click(screen.getByRole('radio', { name: /Alpha/ }))
+        fireEvent.click(screen.getByRole('button', { name: 'tool.submit' }))
+        await screen.findByText('no active turn to steer')
+        expect(screen.getByRole('radio', { name: /Alpha/ })).toHaveAttribute('aria-checked', 'true')
+        expect(screen.getByRole('button', { name: 'tool.submit' })).toBeEnabled()
+        expect(screen.queryByRole('status')).not.toBeInTheDocument()
+        expect(props.onDone).not.toHaveBeenCalled()
     })
 
     it.each(['', ' \n ', '  自定义\n说明  '])('focuses notes without submitting and posts canonical values (%j)', async (note) => {

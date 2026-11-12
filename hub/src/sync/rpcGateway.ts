@@ -125,7 +125,7 @@ function assertPermissionResponseAccepted(response: unknown, requestId: string):
     if (!response || typeof response !== 'object') return
     const error = (response as Record<string, unknown>).error
     if (error === PERMISSION_REQUEST_NOT_FOUND_MESSAGE) throw new PermissionRequestNotFoundError(requestId)
-    if (typeof error === 'string') throw new PermissionResponseRejectedError(error)
+    if (typeof error === 'string') throw new PermissionResponseRejectedError(error || 'Permission response failed')
 }
 
 export type RpcCommandResponse = CommandResponse

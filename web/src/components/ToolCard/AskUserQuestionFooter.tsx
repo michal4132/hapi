@@ -134,7 +134,7 @@ export function AskUserQuestionFooter(props: {
     }, [draftKey])
 
     if (!permission || permission.status !== 'pending') return null
-    if (submission.status === 'submitted') return null
+    if (submission.status === 'submitted') return <div role="status" className="mt-3 text-xs text-[var(--app-hint)]">{t('tool.questionSubmitted')}</div>
     if (submission.status === 'gone') return <div role="status" className="mt-3 text-xs text-[var(--app-hint)]">{t('tool.questionNoLongerActive')}</div>
     if (!isAskUserQuestionToolName(props.tool.name)) return null
 

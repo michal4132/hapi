@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events'
 import type { Server, Socket } from 'socket.io'
 import { getSessionStopPreparationMethod, PERMISSION_REQUEST_NOT_FOUND_MESSAGE, RPC_METHODS } from '@hapi/protocol/rpcMethods'
 import { RpcRegistry } from '../socket/rpcRegistry'
-import { PermissionRequestNotFoundError, RpcGateway, RpcTargetMissingError } from './rpcGateway'
+import { PermissionRequestNotFoundError, PermissionResponseRejectedError, RpcGateway, RpcTargetMissingError } from './rpcGateway'
 
 function createGateway(acknowledge?: () => Promise<string>) {
     const timeouts: number[] = []
@@ -362,11 +362,12 @@ describe('RpcGateway permission RPC error surfacing (tiann/hapi#1735)', () => {
         expect(error).toBeInstanceOf(PermissionRequestNotFoundError)
     })
 
-    it('propagates rejected replies without reporting a stale request', async () => {
+    it.each(['approvePermission', 'denyPermission'] as const)('propagates rejected %s replies without reporting a stale request', async action => {
         const message = 'Select an option offered by Cursor, or skip the question'
         const gateway = createGatewayWithResponse(message)
-        await expect(gateway.approvePermission('session-1', 'request-1')).rejects.toThrow(message)
-        await expect(gateway.denyPermission('session-1', 'request-1')).rejects.toThrow(message)
+        const reply = gateway[action]('session-1', 'request-1')
+        await expect(reply).rejects.toBeInstanceOf(PermissionResponseRejectedError)
+        await expect(reply).rejects.toThrow(message)
     })
 
     it('resolves normally when the CLI accepts the answer', async () => {
