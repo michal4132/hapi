@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ApiSessionClient } from '@/api/apiSession';
@@ -68,7 +68,7 @@ afterEach(async () => {
     finally { vi.useRealTimers(); }
 });
 
-async function fixture(opts?: { hubArchived?: boolean; end?: RootHost['end']; create?: RootHost['create'];
+async function fixture(opts?: { hubArchived?: boolean; end?: RootHost['end']; create?: RootHost['create']; consumedIds?: string[];
     attached?: boolean; beforeSubscribe?: RootHost['beforeSubscribe']; validateHistory?: RootHost['validateHistory']; initialState?: AgentState;
     resumeSettings?: Record<string, unknown> }) {
     const directory = await mkdtemp(join(tmpdir(), 'hapi-shared-root-'));
@@ -100,7 +100,7 @@ async function fixture(opts?: { hubArchived?: boolean; end?: RootHost['end']; cr
         },
         rpcHandlerManager: { registerHandler: (name: string, handler: (raw: unknown) => Promise<unknown>) => rpc.set(name, handler) },
         sendSessionEvent: events, sendAgentMessage: send, emitSessionReady: sessionReady,
-        sendUserMessage() {}, emitMessagesConsumed: consumed, emitSteerIndeterminate: uncertain, syncNativeQueuedMessage() {},
+        sendUserMessage() {}, async confirmMessagesConsumed(ids: string[], steered?: boolean) { consumed(ids, { steered }); return ids; }, async setSteerDeliveryState() { return true; }, emitMessagesConsumed: consumed, emitSteerIndeterminate: uncertain, syncNativeQueuedMessage() {},
         sendSessionDeath() {}, async flush() {}, close() {}
     } as unknown as ApiSessionClient;
     const end = opts?.end ?? (async () => { throw new Error('Unexpected root archive'); });
@@ -112,10 +112,12 @@ async function fixture(opts?: { hubArchived?: boolean; end?: RootHost['end']; cr
     } satisfies RootHost);
     cleanups.push(async () => { await root.close(false); await rm(directory, { recursive: true, force: true }); });
     await root.prepare();
+    if (opts?.consumedIds) await writeFile(join(directory, 'sid.queue.json'), JSON.stringify(
+        Object.fromEntries(opts.consumedIds.map(id => [id, { state: 'consumed', input: [] }]))));
     await root.bind('thread', { model: 'mock', thread: { turns: [] }, ...opts?.resumeSettings }, opts?.attached ?? false);
     const native = root.client as unknown as {
         initialized: boolean;
-        thread: { id: string; turns: NativeTurn[] };
+        thread: { id: string; turns: NativeTurn[]; path?: string };
         queue: Array<{ id: string; clientUserMessageId: string; input: unknown }>;
         notify(method: string, params: unknown): void;
         abandoned(): void;
@@ -123,7 +125,7 @@ async function fixture(opts?: { hubArchived?: boolean; end?: RootHost['end']; cr
         responses: Array<{ id: string | number; result: unknown }>;
     };
     return {
-session, root, native, rpc, send, events, consumed, uncertain, sessionReady,
+        directory, session, root, native, rpc, send, events, consumed, uncertain, sessionReady,
         ledger: async () => JSON.parse(await readFile(join(directory, 'sid.queue.json'), 'utf8')),
         retry: (id: string) => retryMessage?.(id),
         submit: (text: string, id: string) => userMessage?.({ role: 'user', content: { type: 'text', text } }, id), metadata: () => metadata, state: () => state, updateState,
@@ -241,6 +243,69 @@ describe('externally attached root', () => {
 });
 
 describe('native readiness after Hub reconnect', () => {
+    it('captures a receipt while queue reconciliation is blocked and never downgrades it', async () => {
+        const f = await fixture();
+        let release!: () => void;
+        const gate = new Promise<void>(resolve => { release = resolve; });
+        const request = f.root.client.request.bind(f.root.client);
+        const spy = vi.spyOn(f.root.client, 'request').mockImplementation(async (method, params) => {
+            if (method === 'thread/queue/list') await gate;
+            return request(method, params);
+        });
+        try {
+            f.native.notify('thread/queue/changed', { threadId: 'thread' });
+            await vi.waitFor(() => expect(spy).toHaveBeenCalledWith('thread/queue/list', expect.anything()));
+            f.native.notify('item/completed', { threadId: 'thread', turnId: 'turn', item: {
+                type: 'userMessage', id: 'native', clientId: 'received', content: []
+            } });
+            await vi.waitFor(() => expect(f.consumed).toHaveBeenCalledWith(['received'], { steered: undefined }));
+            expect(f.uncertain).not.toHaveBeenCalled();
+        } finally { release(); await f.root.refresh(); }
+    });
+    it('recovers a missed native event from history on the heartbeat without reconnect or resend', async () => {
+        const f = await fixture();
+        f.native.queue = [{ id: 'native', clientUserMessageId: 'lost-event', input: [] }];
+        await f.root.refresh(); await f.root.activate();
+        f.native.queue = [];
+        f.native.thread.turns = [{ id: 'turn', status: 'completed', items: [{
+            type: 'userMessage', id: 'native-item', clientId: 'lost-event', content: []
+        }] }];
+        const spy = vi.spyOn(f.root.client, 'request');
+        await vi.waitFor(() => expect(f.consumed).toHaveBeenCalledWith(['lost-event'], { steered: undefined }), { timeout: 4000 });
+        expect(spy.mock.calls.some(([method]) => method === 'thread/queue/add')).toBe(false);
+    });
+    it('recovers original batch members only when the rollout proves the accepted content', async () => {
+        const f = await fixture();
+        await f.root.activate();
+        f.submit('A', 'original-A');
+        f.submit('B', 'original-B');
+        const input = [{ type: 'text', text: 'A' }, { type: 'text', text: 'B' }];
+        await vi.waitFor(() => expect(f.native.queue[0]?.input).toEqual(input));
+        const batchId = f.native.queue[0].clientUserMessageId;
+        f.native.queue = [];
+        const path = join(f.directory, 'rollout.jsonl');
+        f.native.thread.path = path;
+        const meta = { type: 'session_meta', payload: { id: 'thread' } };
+        const receipt = (content: unknown) => ({ type: 'event_msg', payload: {
+            type: 'item_completed', thread_id: 'thread', turn_id: 'turn',
+            item: { type: 'UserMessage', id: 'native', client_id: batchId, content },
+        } });
+        const writeRollout = (...events: unknown[]) => writeFile(path, events.map(event => JSON.stringify(event) + '\n').join(''));
+        await writeRollout(meta, receipt([{ type: 'text', text: 'different' }]));
+        await f.root.refresh();
+        expect(f.consumed).not.toHaveBeenCalled();
+        await writeRollout(meta, receipt([{ type: 'text', text: 'different' }]), receipt(input));
+        await f.root.refresh();
+        expect(f.consumed).toHaveBeenCalledExactlyOnceWith(['original-A', 'original-B'], { steered: undefined });
+        expect((await f.ledger()).entries[batchId]).toBeUndefined();
+    });
+    it('restores delivery from the durable ledger on cold bind and hub reconnect with empty history', async () => {
+        const f = await fixture({ consumedIds: ['before-compaction'] });
+        expect(f.consumed).toHaveBeenCalledWith(['before-compaction'], { steered: undefined });
+        f.consumed.mockClear();
+        f.reconnect();
+        await vi.waitFor(() => expect(f.consumed).toHaveBeenCalledWith(['before-compaction'], { steered: undefined }));
+    });
     it('keeps output received while reconnect history is loading', async () => {
         const f = await fixture();
         vi.useFakeTimers();
@@ -529,7 +594,7 @@ describe('compaction delivery confirmation', () => {
         f.native.notify('item/started', { threadId: 'thread', turnId: turn.id,
             item: { id: 'batch-compact', type: 'contextCompaction' } });
         await f.drain();
-        expect(f.state().codexCompactionPendingMessageIds).toEqual(['original-A', 'original-B']);
+        await vi.waitFor(() => expect(f.state().codexCompactionPendingMessageIds).toEqual(['original-A', 'original-B']));
         expect(f.consumed).not.toHaveBeenCalled();
         return { f, submission, turn };
     }

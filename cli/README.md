@@ -421,9 +421,11 @@ after reconnect, so pending questions and live child events can still reach HAPI
 
 This option favors recovery latency over Hub history completeness. It does not
 implement UI-driven pagination or asynchronous backfill. Older turns and child
-traces missing from the Hub may remain missing after reconnect; messages with an
-uncertain delivery state may need manual inspection if their acceptance evidence
-is in an older turn. Native rollout files remain intact. Historical fork checks
+traces missing from the Hub may remain missing after reconnect. Delivery receipts
+are recovered separately from exact completed user-message IDs in the local native
+rollout, including older turns; this does not replay their chat content. If neither
+native history nor the rollout contains a receipt, delivery remains unconfirmed.
+Native rollout files remain intact. Historical fork checks
 still read complete history when the message-to-turn mapping is already known;
 older messages without that mapping cannot be forked through the Hub. A single
 turn can still be large, so this is a turn limit rather than a byte limit.

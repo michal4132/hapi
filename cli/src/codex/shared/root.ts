@@ -19,6 +19,7 @@ import { parseReasoningEffortValue } from '../utils/reasoningEffort';
 import { SharedCodexPermissions } from './permissions';
 import { SharedCodexAsyncQuestions } from './asyncQuestions';
 import { SharedCodexQueue } from './queue';
+import { CodexDeliveryReceipts } from './receipts';
 import { SharedCodexProjection, inputText, userMessageDisplayText } from './projection';
 import { getCodexSystemPrompt } from '../utils/systemPrompt';
 import { record, string } from './gateway';
@@ -61,7 +62,7 @@ export class SharedCodexRoot {
     private notifications = Promise.resolve();
     private currentTurn: string | undefined;
     // Ephemeral observations only: dequeue/compaction never prove acceptance.
-    private readonly dequeuedInputs = new Set<string>();
+    private dequeuedInputs = new Set<string>();
     private deliveryTurn?: string;
     private compactingTurn?: string;
     private publishedCompactionIds?: string;
@@ -72,6 +73,12 @@ export class SharedCodexRoot {
     private turnRevision = 0;
     private settingsRevision = 0;
     private refreshing?: Promise<void>;
+    private deliveryTimer?: ReturnType<typeof setInterval>;
+    private deliveryRecovery?: Promise<void>;
+    private deliveryReceipts?: CodexDeliveryReceipts;
+    private nextDeliveryRecovery = 0;
+    private nextDeliveryHistory = 0;
+    private receiptWrites = Promise.resolve();
     private interrupted = false;
     private closed = false;
     private stopping = false;
@@ -98,6 +105,16 @@ export class SharedCodexRoot {
             }
             if (method === 'thread/settings/updated' && record(params).threadId === this.threadId) this.acceptSettings(record(record(params).threadSettings));
             if (record(params).threadId === this.threadId) {
+                const item = record(record(params).item);
+                const receiptId = string(item.clientId) ?? string(item.clientUserMessageId);
+                if (this.projection && receiptId && item.type === 'userMessage'
+                    && (method === 'item/started' || method === 'item/completed')) {
+                    // Capture acceptance before any slow history projection,
+                    // compaction lookup, or queue RPC can delay the notification.
+                    const receipt = this.queue.committed(receiptId, item.content);
+                    this.receiptWrites = Promise.all([this.receiptWrites, receipt]).then(() => {})
+                        .catch(error => logger.debug('[Codex shared] receipt persistence', error));
+                }
                 if (method === 'turn/started') {
                     this.turnRevision++; this.currentTurn = string(record(record(params).turn).id); this.interrupted = false;
                     if (this.currentTurn) this.latestTurn = { id: this.currentTurn, status: 'inProgress' };
@@ -165,7 +182,11 @@ export class SharedCodexRoot {
                     text.trim().startsWith('/') || message.meta?.isNativeQueuedMessage ? undefined : batchKey);
             }).catch(error => this.notice(`Message not confirmed: ${error instanceof Error ? error.message : error}. Inspect the queue before retrying.`));
         });
-        this.session.onCancelQueuedMessage(async id => { await this.bound; return this.stopping ? 'indeterminate' : this.queue.cancel(id); });
+        this.session.onCancelQueuedMessage(async id => {
+            await this.bound;
+            if (!this.queue.owns(id)) await this.work;
+            return this.stopping ? 'indeterminate' : this.queue.cancel(id);
+        });
         // Absence from history is NOT proof an uncertain mutation failed.
         this.session.onRetryQueuedMessage(async id => {
             await this.bound;
@@ -283,13 +304,14 @@ export class SharedCodexRoot {
         this.threadId = threadId;
         this.queue = new SharedCodexQueue(this.client, threadId, join(this.host.directory, `${this.session.sessionId}.queue.json`),
             (ids, steered) => {
-                this.session.emitMessagesConsumed(ids, { steered });
                 for (const id of ids) this.dequeuedInputs.delete(id);
                 this.publishCompaction();
+                return this.session.confirmMessagesConsumed(ids, steered);
             }, ids => this.session.emitSteerIndeterminate(ids),
             (id, input) => this.session.syncNativeQueuedMessage(id, input === null ? null : inputText(input)),
             ids => this.session.setSteerDeliveryState(ids, 'queued'));
         await this.queue.load();
+        this.deliveryReceipts = new CodexDeliveryReceipts(threadId);
         this.projection = new SharedCodexProjection(this.session, threadId, (id, content) => this.queue.committed(id, content),
             undefined, async () => record(await this.client.request('thread/read', { threadId, includeTurns: false })).thread,
             (threadId, item) => this.asyncQuestions.observeItem(threadId, item));
@@ -311,13 +333,21 @@ export class SharedCodexRoot {
         this.acceptSettings(response); this.acceptSettings(this.host.settingsFor(threadId) ?? {});
         if (!this.host.attached) await this.projectHistory(this.projection, response.thread);
         await this.refresh(); await this.refreshChildren(true);
+        await this.queue.replay();
     }
     async activate(options: SharedLaunchOptions = {}): Promise<void> {
         // Restored input cannot run before the cold-resume settings are applied.
         if (!this.host.attached) await this.initialSettings(options);
         if (this.stopping) throw new Error('Codex execution is stopping');
         this.registerControls(); this.ready();
-        this.heartbeat = setInterval(() => this.alive(), SESSION_KEEP_ALIVE_INTERVAL_MS); this.alive(); this.session.emitSessionReady();
+        this.heartbeat = setInterval(() => this.alive(), SESSION_KEEP_ALIVE_INTERVAL_MS);
+        this.deliveryTimer = setInterval(() => {
+            void this.queue.publishReceipts();
+            if (Date.now() >= this.nextDeliveryRecovery && (this.queue.needsRecovery() || this.deliveryReceipts?.hasMore)) {
+                this.nextDeliveryRecovery = Date.now() + 5_000;
+                void this.recoverDelivery();
+            }
+        }, 2_000); this.alive(); this.session.emitSessionReady();
     }
     private publishSteering(): void {
         this.publishCompaction();
@@ -409,19 +439,27 @@ export class SharedCodexRoot {
         // Older unknown input must not acquire a later turn's compaction status.
         if (method === 'turn/started') {
             const id = string(record(p.turn).id);
-            if (this.deliveryTurn && this.deliveryTurn !== id) this.dequeuedInputs.clear();
+            if (this.deliveryTurn && this.deliveryTurn !== id) this.dequeuedInputs = new Set();
             this.deliveryTurn = id;
             this.compactingTurn = undefined;
         }
         if (method === 'turn/completed' && record(p.turn).id === this.deliveryTurn) {
-            this.dequeuedInputs.clear(); this.deliveryTurn = undefined; this.compactingTurn = undefined;
+            this.dequeuedInputs = new Set(); this.deliveryTurn = undefined; this.compactingTurn = undefined;
         }
         if (p.turnId === this.currentTurn && record(p.item).type === 'contextCompaction') {
             if (method === 'item/started') this.compactingTurn = string(p.turnId);
-            if (method === 'item/completed') { this.compactingTurn = undefined; this.dequeuedInputs.clear(); }
+            if (method === 'item/completed') { this.compactingTurn = undefined; this.dequeuedInputs = new Set(); }
         }
         if (method === 'thread/queue/changed') {
-            for (const id of await this.queue.reconcile()) this.dequeuedInputs.add(id);
+            // Queue snapshots must not block the userMessage receipt behind
+            // this event. A turn completing while the read is pending also must
+            // not attach old input to a later turn's compaction indicator.
+            const dequeued = this.dequeuedInputs;
+            void this.queue.reconcile().then(ids => {
+                if (dequeued !== this.dequeuedInputs) return;
+                for (const id of ids) dequeued.add(id);
+                this.publishCompaction();
+            }).catch(error => logger.debug('[Codex shared] queue refresh', error));
         }
         if (this.host.attached && method === 'turn/started' && !this.stopping) await this.refresh();
         await this.projection.notification(method, params, modelAtReceipt, receivedAt);
@@ -471,6 +509,40 @@ export class SharedCodexRoot {
         return this.refreshing ??= this.refreshNow().catch(error => { this.failAttached(); throw error; })
             .finally(() => { this.refreshing = undefined; });
     }
+    private async recoverReceipts(thread: unknown): Promise<boolean> {
+        if (!this.deliveryReceipts || !string(record(thread).path)) return false;
+        try {
+            const ids = await this.deliveryReceipts.read(thread, (id, content) => this.queue.isBatch(id)
+                ? this.queue.committed(id, content).then(members => Boolean(members?.length))
+                : undefined);
+            await this.queue.committedMany(ids);
+            return true;
+        } catch (error) {
+            // Retry from the beginning if a receipt could not be persisted.
+            this.deliveryReceipts = new CodexDeliveryReceipts(this.threadId);
+            logger.debug('[Codex shared] native receipt recovery', error);
+            return false;
+        }
+    }
+    private recoverDelivery(): Promise<void> {
+        return this.deliveryRecovery ??= (async () => {
+            if (this.closed || this.stopping || !this.client.isInitialized()) return;
+            await this.queue.committedMany([]);
+            const thread = record(record(await this.client.request('thread/read', { threadId: this.threadId, includeTurns: false })).thread);
+            const recovered = await this.recoverReceipts(thread);
+            await this.queue.reconcile();
+            // Some native histories have no local rollout. Recover from their
+            // exact IDs through the native history API instead. Oversized or
+            // incomplete records also need this fallback; bound expensive full
+            // reads when old input has no receipt in either source.
+            if (this.queue.hasUnknown() && (!recovered || this.deliveryReceipts?.needsHistory)
+                && !this.deliveryReceipts?.hasMore && Date.now() >= this.nextDeliveryHistory) {
+                this.nextDeliveryHistory = Date.now() + 30_000;
+                await this.projectHistory(this.projection, await this.readThread(this.threadId, true));
+            }
+        })().catch(error => logger.debug('[Codex shared] delivery recovery', error))
+            .finally(() => { this.deliveryRecovery = undefined; });
+    }
     private async refreshNow(): Promise<void> {
         if (!this.threadId || this.closed || !this.client.isInitialized()) return;
         const revision = this.turnRevision;
@@ -494,6 +566,7 @@ export class SharedCodexRoot {
                     conversationHistory: { ...metadata.capabilities?.conversationHistory, forkLatestCompleted: canForkLatest } }
             }));
         }
+        await this.recoverReceipts(thread);
         await this.projectHistory(this.projection, thread); await this.queue.reconcile(); this.alive();
     }
     private async refreshChildren(subscribe: boolean): Promise<void> {
@@ -549,7 +622,7 @@ export class SharedCodexRoot {
     private async reconnect(): Promise<void> {
         if (this.closed || this.stopping || this.reconnecting || !this.threadId) return;
         this.reconnecting = true;
-        this.dequeuedInputs.clear(); this.deliveryTurn = undefined; this.compactingTurn = undefined;
+        this.dequeuedInputs = new Set(); this.deliveryTurn = undefined; this.compactingTurn = undefined;
         this.publishSteering(); this.publishPlan(); this.permissions.close();
         try {
             while (!this.closed && !this.stopping) {
@@ -563,7 +636,7 @@ export class SharedCodexRoot {
                     const observedSettings = this.settingsRevision !== settingsRevision;
                     this.acceptSettings(response);
                     if (!observedSettings) this.acceptSettings(this.host.settingsFor(this.threadId) ?? {});
-                    this.projection.reset(); await this.refresh(); this.queue.replay(); await this.refreshChildren(true);
+                    this.projection.reset(); await this.refresh(); await this.queue.replay(); await this.refreshChildren(true);
                     return;
                 } catch (error) {
                     this.permissions.close();
@@ -907,11 +980,12 @@ export class SharedCodexRoot {
     }
     close(archived: boolean): Promise<void> {
         return this.closing ??= (async () => {
-            this.stopAccepting(); this.closed = true; clearInterval(this.heartbeat);
+            this.stopAccepting(); this.closed = true; clearInterval(this.heartbeat); clearInterval(this.deliveryTimer);
             this.permissions?.close(); this.asyncQuestions?.close();
             await this.client.disconnect();
             if (this.host.attached) { await this.work.catch(() => {}); await Promise.allSettled([...this.controls]); }
-            await this.notifications; await this.queue?.flush(); this.bridge?.server.stop();
+            await this.notifications; await this.receiptWrites;
+            await this.deliveryRecovery; await this.queue?.flush(); this.bridge?.server.stop();
             this.projection?.reset();
             for (const projection of this.children.values()) projection.reset();
             if (archived) this.session.updateMetadata(metadata => ({ ...metadata, lifecycleState: 'archived', lifecycleStateSince: Date.now() }));

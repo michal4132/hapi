@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SharedCodexQueue } from './queue';
@@ -17,6 +17,116 @@ async function fixture() {
     return { queue, rpc, consumed, uncertain, client, dir };
 }
 describe('shared native queue', () => {
+    it('coalesces queue changes but reads again when another change arrives during the snapshot', async () => {
+        const { queue, rpc } = await fixture();
+        let release!: (page: unknown) => void;
+        rpc.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }))
+            .mockResolvedValueOnce({ data: [{ id: 'n', input, clientUserMessageId: 'later' }] });
+        const first = queue.reconcile();
+        await vi.waitFor(() => expect(rpc).toHaveBeenCalledOnce());
+        const next = queue.reconcile(); const last = queue.reconcile();
+        release({ data: [] });
+        await Promise.all([first, next, last]);
+        expect(queue.state('later')).toBe('queued'); expect(rpc).toHaveBeenCalledTimes(2);
+    });
+    it('retries failed ledger persistence before publishing a consumption receipt', async () => {
+        const { client, dir, consumed, uncertain } = await fixture();
+        const file = join(dir, 'blocked.json');
+        await mkdir(file);
+        const queue = new SharedCodexQueue(client, 'thread', file, consumed, uncertain);
+        await expect(queue.committed('accepted')).rejects.toThrow();
+        await queue.publishReceipts();
+        expect(consumed).not.toHaveBeenCalled(); expect(queue.needsRecovery()).toBe(true);
+        await rm(file, { recursive: true });
+        await queue.committedMany([]);
+        expect(JSON.parse(await readFile(file, 'utf8')).entries.accepted.state).toBe('consumed');
+        expect(consumed).toHaveBeenCalledWith(['accepted'], undefined);
+    });
+    it('does not let missing old hub rows starve newer receipts', async () => {
+        const { client, dir, uncertain } = await fixture();
+        const ack = vi.fn(async (_ids: string[]): Promise<string[]> => []);
+        const queue = new SharedCodexQueue(client, 'thread', join(dir, 'fair.json'), ack, uncertain);
+        await queue.committedMany(Array.from({ length: 101 }, (_, i) => `old-${i}`));
+        await queue.publishReceipts();
+        await queue.committed('new'); await queue.publishReceipts();
+        await queue.publishReceipts();
+        expect(ack.mock.calls.some(([ids]) => ids.includes('new'))).toBe(true);
+        expect(ack.mock.calls.every(([ids]) => ids.length <= 100)).toBe(true);
+    });
+    it('retries partial and lost hub receipts without repeating native submission', async () => {
+        const { client, dir, rpc, uncertain } = await fixture();
+        const ack = vi.fn<(ids: string[]) => Promise<string[]>>(async ids => ids.filter(id => id === 'first'));
+        const queue = new SharedCodexQueue(client, 'thread', join(dir, 'receipts.json'), ack, uncertain);
+        await queue.committedMany(['first', 'second']); await queue.publishReceipts();
+        ack.mockRejectedValueOnce(new Error('ACK lost'));
+        await queue.publishReceipts();
+        expect(ack).toHaveBeenLastCalledWith(['second'], undefined);
+        ack.mockImplementation(async ids => ids);
+        await queue.publishReceipts();
+        ack.mockClear(); await queue.publishReceipts();
+        expect(ack).not.toHaveBeenCalled(); expect(rpc).not.toHaveBeenCalled();
+        const restarted = new SharedCodexQueue(client, 'thread', join(dir, 'receipts.json'), ack, uncertain);
+        await restarted.load(); await restarted.replay();
+        expect(ack).toHaveBeenCalledWith(['first', 'second'], undefined);
+    });
+    it('persists consumption and permits native cancellation while a hub ACK is delayed', async () => {
+        const { client, dir, rpc, uncertain } = await fixture();
+        let release!: (ids: string[]) => void;
+        const ack = vi.fn(() => new Promise<string[]>(resolve => { release = resolve; }));
+        const queue = new SharedCodexQueue(client, 'thread', join(dir, 'slow-hub.json'), ack, uncertain);
+        await queue.committed('received');
+        rpc.mockResolvedValueOnce({ queuedSubmission: { id: 'native', input, clientUserMessageId: 'cancel' } });
+        await queue.enqueue('cancel', input);
+        rpc.mockResolvedValueOnce({ deleted: true });
+        expect(await queue.cancel('cancel')).toBe(true);
+        expect(rpc.mock.calls.map(([method]) => method)).toEqual(['thread/queue/add', 'thread/queue/delete']);
+        release(['received']); await queue.publishReceipts();
+    });
+    it('cancels native input missing from the local ledger without guessing from absence', async () => {
+        const { queue, rpc } = await fixture();
+        rpc.mockResolvedValueOnce({ data: [{ id: 'native', input, clientUserMessageId: 'local' }] })
+            .mockResolvedValueOnce({ deleted: true });
+        expect(await queue.cancel('local')).toBe(true);
+        expect(rpc).toHaveBeenLastCalledWith('thread/queue/delete', { threadId: 'thread', queuedSubmissionId: 'native' });
+        rpc.mockResolvedValueOnce({ data: [] });
+        expect(await queue.cancel('unknown')).toBe('indeterminate');
+        expect(rpc.mock.calls.filter(([method]) => method === 'thread/queue/delete')).toHaveLength(1);
+    });
+    it('replays proven consumption after restart without needing uncompacted native history', async () => {
+        const { queue, client, dir, consumed, uncertain, rpc } = await fixture();
+        await queue.committed('accepted');
+        consumed.mockClear();
+        const restored = new SharedCodexQueue(client, 'thread', join(dir, 'ledger.json'), consumed, uncertain);
+        await restored.load(); await restored.replay();
+        expect(consumed).toHaveBeenCalledWith(['accepted'], undefined);
+        expect(uncertain).not.toHaveBeenCalled(); expect(rpc).not.toHaveBeenCalled();
+    });
+    it('repairs unknown delivery when the unchanged input is confirmed in the native queue', async () => {
+        const { client, dir, consumed, uncertain, rpc } = await fixture();
+        const requeued = vi.fn(async () => true);
+        const queue = new SharedCodexQueue(client, 'thread', join(dir, 'reconcile.json'), consumed, uncertain, undefined, requeued);
+        const submission = { id: 'native', input, clientUserMessageId: 'local' };
+        rpc.mockResolvedValueOnce({ queuedSubmission: submission }); await queue.enqueue('local', input);
+        rpc.mockResolvedValueOnce({ data: [] }); await queue.reconcile();
+        expect(queue.state('local')).toBe('unknown');
+        rpc.mockResolvedValueOnce({ data: [submission] }); await queue.reconcile();
+        expect(queue.state('local')).toBe('queued'); expect(requeued).toHaveBeenCalledWith(['local']);
+        expect(consumed).not.toHaveBeenCalled();
+        expect(rpc.mock.calls.filter(([method]) => method === 'thread/queue/add')).toHaveLength(1);
+        requeued.mockClear(); await queue.replay();
+        expect(requeued).toHaveBeenCalledWith(['local']);
+    });
+    it('publishes confirmed cancellation even if the caller has stopped waiting for its ACK', async () => {
+        const { client, dir, consumed, uncertain, rpc } = await fixture();
+        const mirror = vi.fn();
+        const queue = new SharedCodexQueue(client, 'thread', join(dir, 'cancel.json'), consumed, uncertain, mirror);
+        const submission = { id: 'native', input, clientUserMessageId: 'local' };
+        rpc.mockResolvedValueOnce({ queuedSubmission: submission }); await queue.enqueue('local', input);
+        rpc.mockResolvedValueOnce({ deleted: true });
+        expect(await queue.cancel('local')).toBe(true);
+        expect(mirror).toHaveBeenCalledWith('local', null);
+        expect(queue.state('local')).toBe('canceled'); expect(consumed).not.toHaveBeenCalled();
+    });
     it('does not restore potentially stale input when the shutdown snapshot is unavailable', async () => {
         const { queue, rpc, uncertain } = await fixture();
         rpc.mockResolvedValueOnce({ queuedSubmission: { id: 'n', input, clientUserMessageId: 'local' } }); await queue.enqueue('local', input);
@@ -65,14 +175,14 @@ describe('shared native queue', () => {
         const restarted = new SharedCodexQueue(client, 'thread', join(dir, 'ledger.json'), consumed, uncertain); await restarted.load();
         await restarted.command('clear', create);
         await expect(restarted.command('unknown', create)).rejects.toThrow('not replaying');
-        expect(create).toHaveBeenCalledOnce(); expect(consumed).toHaveBeenCalledWith(['clear']);
+        expect(create).toHaveBeenCalledOnce(); expect(consumed).toHaveBeenCalledWith(['clear'], undefined);
     });
     it('remembers cold-history acceptance before redelivery from the hub', async () => {
         const { queue, rpc, client, dir, consumed, uncertain } = await fixture();
         await queue.committed('history-only');
         const restarted = new SharedCodexQueue(client, 'thread', join(dir, 'ledger.json'), consumed, uncertain); await restarted.load();
         await restarted.enqueue('history-only', input);
-        expect(rpc).not.toHaveBeenCalled(); expect(consumed).toHaveBeenCalledWith(['history-only']);
+        expect(rpc).not.toHaveBeenCalled(); expect(consumed).toHaveBeenCalledWith(['history-only'], undefined);
     });
     it('adopts native queued input, mirrors edits and withdraws only after a proven native delete', async () => {
         const { rpc, client, dir, consumed, uncertain } = await fixture(); const mirror = vi.fn();
@@ -99,7 +209,7 @@ describe('shared native queue', () => {
         const { queue, rpc, consumed } = await fixture();
         rpc.mockImplementation(async () => { await queue.committed('local'); return { queuedSubmission: { id: 'native', input, clientUserMessageId: 'local' } }; });
         await queue.enqueue('local', input);
-        expect(queue.state('local')).toBe('consumed'); expect(consumed).toHaveBeenCalledWith(['local']);
+        expect(queue.state('local')).toBe('consumed'); expect(consumed).toHaveBeenCalledWith(['local'], undefined);
     });
     it('persists uncertainty before dispatch and never blindly re-enqueues after a crash', async () => {
         const { queue, rpc, client, dir, consumed, uncertain } = await fixture();
@@ -114,7 +224,7 @@ describe('shared native queue', () => {
     it('waits for a definitive native delete before acknowledging cancellation', async () => {
         const { queue, rpc } = await fixture();
         rpc.mockResolvedValueOnce({ queuedSubmission: { id: 'native', input, clientUserMessageId: 'local' } }); await queue.enqueue('local', input);
-        rpc.mockResolvedValueOnce({ data: [{ id: 'native', input, clientUserMessageId: 'local' }], nextCursor: null }).mockResolvedValueOnce({ deleted: false });
+        rpc.mockResolvedValueOnce({ deleted: false });
         expect(await queue.cancel('local')).toBe('indeterminate');
     });
     it('pins steer to one turn and restores only on explicit rejection', async () => {

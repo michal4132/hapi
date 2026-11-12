@@ -125,7 +125,7 @@ it('acknowledges an older version only while the replacement outcome is still un
     await expect(queue.enqueue('original-B', text('MARKER-B'), false, 'same-mode')).rejects.toThrow();
     overrides.delete('thread/queue/update');
     expect(await queue.committed(native[0].clientUserMessageId, text('MARKER-A'))).toEqual([{ id: 'original-A', input: text('MARKER-A') }]);
-    expect(consumed).toHaveBeenCalledWith(['original-A']);
+    expect(consumed).toHaveBeenCalledWith(['original-A'], undefined);
     expect(queue.state('original-A')).toBe('consumed');
     expect(queue.state('original-B')).toBe('unknown');
 });
@@ -166,7 +166,7 @@ it('withdraws a canceled member once the surviving input is proven accepted', as
     expect(queue.state('original-A')).toBe('unknown');
     overrides.delete('thread/queue/update');
     expect(await queue.committed(batchId, text('MARKER-B'))).toEqual([{ id: 'original-B', input: text('MARKER-B') }]);
-    expect(consumed).toHaveBeenCalledWith(['original-B']);
+    expect(consumed).toHaveBeenCalledWith(['original-B'], undefined);
     expect(queue.state('original-A')).toBe('canceled');
     expect(queue.state('original-B')).toBe('consumed');
 });
@@ -195,7 +195,7 @@ it('never cancels a member removed for steering when the surviving input is cons
     expect(queue.state('original-A')).toBe('unknown');
     overrides.delete('turn/steer');
     expect(await queue.committed(batchId, text('MARKER-B'))).toEqual([{ id: 'original-B', input: text('MARKER-B') }]);
-    expect(consumed).toHaveBeenCalledWith(['original-B']);
+    expect(consumed).toHaveBeenCalledWith(['original-B'], undefined);
     expect(queue.state('original-A')).toBe('unknown');
 });
 
@@ -214,7 +214,7 @@ it('restores a steered member into the group on a definite steer rejection', asy
     expect(await queue.committed(batchId, combined('MARKER-A', 'MARKER-B'))).toEqual([
         { id: 'original-A', input: text('MARKER-A') }, { id: 'original-B', input: text('MARKER-B') }
     ]);
-    expect(consumed).toHaveBeenCalledWith(['original-A', 'original-B']);
+    expect(consumed).toHaveBeenCalledWith(['original-A', 'original-B'], undefined);
 });
 
 it('treats an invalid native update response as unknown rather than success', async () => {
@@ -389,7 +389,7 @@ it('does not redispatch acceptance proven while a preflight read is in flight', 
     });
     await f.queue.enqueue('original-A', text('A'), false, 'same-mode');
     expect(f.queue.state('original-A')).toBe('consumed');
-    expect(f.consumed).toHaveBeenCalledExactlyOnceWith(['original-A']);
+    expect(f.consumed).toHaveBeenCalledExactlyOnceWith(['original-A'], undefined);
     expect(f.calls.map(call => call.method)).toEqual(['thread/queue/list']);
 });
 
@@ -404,7 +404,7 @@ it('matches accepted content that only adds an empty text_elements representatio
     expect(await queue.committed(native[0].clientUserMessageId, content)).toEqual([
         { id: 'original-A', input: text('MARKER-A') }, { id: 'original-B', input: text('MARKER-B') }
     ]);
-    expect(consumed).toHaveBeenCalledWith(['original-A', 'original-B']);
+    expect(consumed).toHaveBeenCalledWith(['original-A', 'original-B'], undefined);
 });
 
 it('reloads the v2 batch ledger and consumes the exact combined version', async () => {
@@ -419,7 +419,7 @@ it('reloads the v2 batch ledger and consumes the exact combined version', async 
     expect(await restarted.committed(batchId, combined('MARKER-A', 'MARKER-B'))).toEqual([
         { id: 'original-A', input: text('MARKER-A') }, { id: 'original-B', input: text('MARKER-B') }
     ]);
-    expect(consumed).toHaveBeenCalledWith(['original-A', 'original-B']);
+    expect(consumed).toHaveBeenCalledWith(['original-A', 'original-B'], undefined);
 });
 
 it('journals a whole-batch native delete and cancels every member on the definitive response', async () => {
@@ -544,7 +544,7 @@ it('settles removal intents when edited content is accepted before the native ed
     await restored.load();
     expect(restored.state('original-A')).toBe('canceled');
     expect(restored.state('original-B')).toBe('consumed');
-    expect(f.consumed).toHaveBeenCalledExactlyOnceWith(['original-B']);
+    expect(f.consumed).toHaveBeenCalledExactlyOnceWith(['original-B'], undefined);
 });
 
 it.each(['gateway', 'snapshot'] as const)('preserves detached steer removal intents through a %s whole edit and resume', async route => {
@@ -579,7 +579,7 @@ it('journals an external whole edit before the RPC and lets the first member own
     expect(mirror).toHaveBeenCalledWith('original-A', text('EDITED'));
     expect(queue.state('original-B')).toBe('canceled');
     expect(await queue.committed(batchId, text('EDITED'))).toEqual([{ id: 'original-A', input: text('EDITED') }]);
-    expect(consumed).toHaveBeenCalledWith(['original-A']);
+    expect(consumed).toHaveBeenCalledWith(['original-A'], undefined);
 });
 
 it('mirrors accepted native edits before the consumed ACK when the event precedes the RPC response', async () => {
@@ -729,7 +729,7 @@ it('requeues only rejected steering input when the sibling batch has already dra
     expect(f.native[0].input).toEqual(text('A'));
     await f.queue.committed(f.native[0].clientUserMessageId, f.native[0].input);
     expect(f.queue.state('original-A')).toBe('consumed');
-    expect(f.consumed).not.toHaveBeenCalledWith(['original-A', 'original-B']);
+    expect(f.consumed).not.toHaveBeenCalledWith(['original-A', 'original-B'], undefined);
 });
 
 
@@ -816,7 +816,7 @@ it('preserves original identities when restoration is consumed before its update
     await f.queue.steer('original-A', 'active-turn');
     expect(f.queue.state('original-A')).toBe('consumed');
     expect(f.queue.state('original-B')).toBe('consumed');
-    expect(f.consumed).toHaveBeenCalledWith(['original-A', 'original-B']);
+    expect(f.consumed).toHaveBeenCalledWith(['original-A', 'original-B'], undefined);
 });
 
 it.each([false, true])('does not retry an uncertain append with missing-submission text (applied: %s)', async applied => {

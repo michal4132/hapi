@@ -486,7 +486,7 @@ export function registerSessionHandlers(socket: CliSocketWithData, deps: Session
         onSessionReady?.(data)
     })
 
-    socket.on('messages-consumed', (data: { sid: string; localIds: string[]; clearQueuedThinkingGrace?: boolean; steered?: boolean }) => {
+    socket.on('messages-consumed', (data, ack) => {
         if (!data || typeof data.sid !== 'string' || !Array.isArray(data.localIds)) {
             return
         }
@@ -512,6 +512,11 @@ export function registerSessionHandlers(socket: CliSocketWithData, deps: Session
             console.error('recordMessagesConsumed failed', err)
             return
         }
+
+        // Confirm only IDs actually persisted. A native item can precede its
+        // message row; the CLI retains that receipt and retries after projection.
+        ack?.({ localIds: store.messages.getLocalMessageStates(data.sid, localIds)
+            .filter(message => message.invokedAt !== null).map(message => message.localId) })
 
         try {
             onSessionActivity?.(data.sid, sessionUpdatedAt)

@@ -1386,6 +1386,21 @@ if (isReconnect) {
         this.emitOrQueue(() => this.socket.emit('messages-consumed', payload))
     }
 
+    /** A receipt is complete only after the hub confirms its SQLite commit. */
+    async confirmMessagesConsumed(localIds: string[], steered?: boolean): Promise<string[]> {
+        if (!localIds.length || this.state !== 'active' || !this.socket.connected) return []
+        try {
+            const response = await this.socket.timeout(5_000).emitWithAck('messages-consumed', {
+                sid: this.sessionId, localIds, ...(steered ? { steered: true } : {})
+            })
+            return Array.isArray(response?.localIds)
+                ? response.localIds.filter((id: unknown): id is string => typeof id === 'string' && localIds.includes(id)) : []
+        } catch (error) {
+            logger.debug('[API] Consumption receipt awaiting hub confirmation', error)
+            return []
+        }
+    }
+
     /** Persist the durable pre-dispatch/restore state with a hub ACK. */
     async setSteerDeliveryState(localIds: string[], state: 'queued' | 'dispatching'): Promise<boolean> {
         if (localIds.length === 0 || this.state !== 'active') return false

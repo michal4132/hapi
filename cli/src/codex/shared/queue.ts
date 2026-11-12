@@ -76,8 +76,13 @@ export class SharedCodexQueue {
     private batches: Record<string, Batch> = {};
     private operations: Promise<unknown> = Promise.resolve();
     private writes = Promise.resolve();
+    private reconciliation?: Promise<string[]>;
+    private reconcileAgain = false;
+    private receipts?: Promise<void>;
+    private readonly pendingReceipts = new Map<string, boolean | undefined>();
+    private readonly unpersistedReceipts = new Set<string>();
     constructor(private readonly client: Pick<CodexAppServerClient, 'request'>, readonly threadId: string,
-        private readonly file: string, private readonly consumed: (ids: string[], steered?: boolean) => void,
+        private readonly file: string, private readonly consumed: (ids: string[], steered?: boolean) => void | Promise<string[]>,
         private readonly uncertain: (ids: string[]) => void,
         private readonly mirror?: (id: string, input: QueueInput | null) => void,
         private readonly requeued?: (ids: string[]) => Promise<unknown>) {}
@@ -96,10 +101,13 @@ export class SharedCodexQueue {
                     && batch.versions.slice(0, batch.current).every(prior => prior.status !== 'eligible'));
                 if (version && proven) this.withdrawRemovals(batch, version);
             }
-            return;
+        } else {
+            // Old record-only ledger: no batches, entries are authoritative.
+            this.entries = LedgerSchema.parse(raw); this.batches = {};
         }
-        // Old record-only ledger: no batches, entries are authoritative.
-        this.entries = LedgerSchema.parse(raw); this.batches = {};
+        for (const [id, entry] of Object.entries(this.entries)) {
+            if (entry.state === 'consumed') this.pendingReceipts.set(id, undefined);
+        }
     }
 
     private save(): Promise<void> {
@@ -116,6 +124,7 @@ export class SharedCodexQueue {
         const next = this.operations.catch(() => {}).then(work); this.operations = next; return next;
     }
     owns(id: string): boolean { return id in this.entries; }
+    isBatch(id: string): boolean { return Object.hasOwn(this.batches, id); }
     state(id: string): Entry['state'] | undefined { return this.entries[id]?.state; }
 
     private nativeIdFor(entry: Entry): string | undefined {
@@ -180,12 +189,42 @@ export class SharedCodexQueue {
         }
     }
 
+    needsRecovery(): boolean {
+        return this.unpersistedReceipts.size > 0 || Object.values(this.entries).some(entry => entry.state === 'unknown' || entry.state === 'queued');
+    }
+    hasUnknown(): boolean { return Object.values(this.entries).some(entry => entry.state === 'unknown'); }
+
+    /** Receipts survive process replacement in the ledger. Network ACKs run
+     * independently of native operations and are retried by the root heartbeat. */
+    publishReceipts(): Promise<void> {
+        return this.receipts ??= (async () => {
+            for (const steered of [undefined, true] as const) {
+                const batch = [...this.pendingReceipts].filter(([, value]) => value === steered).slice(0, 100).map(([id]) => id);
+                if (!batch.length) continue;
+                const confirmed = await this.consumed(batch, steered);
+                // Void callbacks are local observers; production returns the
+                // exact IDs acknowledged by the hub, including partial ACKs.
+                for (const id of batch) {
+                    const value = this.pendingReceipts.get(id);
+                    this.pendingReceipts.delete(id);
+                    // Rotate unresolved IDs so absent old rows cannot starve
+                    // later receipts. Each heartbeat sends a bounded batch.
+                    if (confirmed && !confirmed.includes(id)) this.pendingReceipts.set(id, value);
+                }
+            }
+        })().catch(() => { /* Retain receipts for the next heartbeat/reconnect. */ })
+            .finally(() => { this.receipts = undefined; });
+    }
+    private publishConsumed(ids: string[], steered?: boolean): void {
+        for (const id of ids) this.pendingReceipts.set(id, steered);
+        void this.publishReceipts();
+    }
     /** Slash commands can mutate native state too. Crash/redelivery must not
      * repeat /new, /compact, or a settings change whose outcome was lost. */
     command(id: string, work: () => Promise<string | null>): Promise<string | null> {
         return this.serial(async () => {
             const existing = this.entries[id];
-            if (existing?.state === 'consumed') { this.consumed([id]); return null; }
+            if (existing?.state === 'consumed') { await this.committedMany([]); this.publishConsumed([id]); return null; }
             if (existing && !['rejected', 'canceled'].includes(existing.state)) {
                 this.uncertain([id]); throw new Error('Previous command outcome is unknown; not replaying');
             }
@@ -207,9 +246,7 @@ export class SharedCodexQueue {
     async committed(id: string, actualContent?: unknown): Promise<Array<{ id: string; input: QueueInput }> | undefined | void> {
         const batch = this.batches[id];
         if (!batch) {
-            const entry = this.entries[id] ??= { state: 'consumed', input: [] };
-            entry.state = 'consumed';
-            await this.save(); this.consumed([id]);
+            await this.committedMany([id]);
             return undefined;
         }
         const version = this.matchAccepted(batch, normalizeContent(actualContent));
@@ -222,6 +259,10 @@ export class SharedCodexQueue {
             if (affected.length) this.uncertain(affected);
             return [];
         }
+        if (version.status === 'consumed') {
+            await this.committedMany([]);
+            return version.members;
+        }
         for (const member of version.members) {
             const entry = this.entries[member.id];
             if (entry) {
@@ -230,16 +271,37 @@ export class SharedCodexQueue {
                 if (normalizeContent(entry.input) !== normalizeContent(member.input)) {
                     entry.input = member.input; this.mirror?.(member.id, member.input);
                 }
-                entry.state = 'consumed';
             }
         }
         this.withdrawRemovals(batch, version);
         version.status = 'consumed';
         if (batch.versions[batch.current] === version && batch.state !== 'canceled') batch.state = 'consumed';
-        await this.save();
-        const ids = version.members.map(member => member.id);
-        if (ids.length) this.consumed(ids);
+        // Persist the accepted version and its members together, including
+        // any members already confirmed through a detached steer.
+        for (const member of version.members) this.unpersistedReceipts.add(member.id);
+        await this.committedMany(version.members.map(member => member.id));
         return version.members.map(member => ({ id: member.id, input: member.input }));
+    }
+    async committedMany(ids: string[]): Promise<void> {
+        // History may prove acceptance after execution replacement, before hub
+        // redelivery. Remember it even when this generation did not enqueue it.
+        const changed = ids.filter(id => this.entries[id]?.state !== 'consumed');
+        for (const id of changed) {
+            const entry = this.entries[id] ??= { state: 'consumed', input: [] };
+            entry.state = 'consumed';
+            this.unpersistedReceipts.add(id);
+        }
+        const pending = [...this.unpersistedReceipts];
+        if (pending.length) {
+            await this.save();
+            // The live handler and history projection may persist the same receipt
+            // concurrently. Publish it once when the first durable write finishes.
+            const saved = pending.filter(id => this.unpersistedReceipts.delete(id));
+            if (saved.length) this.publishConsumed(saved);
+        } else {
+            await this.writes;
+            void this.publishReceipts();
+        }
     }
 
     async list(): Promise<Submission[]> {
@@ -252,9 +314,21 @@ export class SharedCodexQueue {
         } while (cursor);
         return items;
     }
-    reconcile(): Promise<string[]> { return this.serial(() => this.reconcileLocked()); }
+    reconcile(): Promise<string[]> {
+        if (this.reconciliation) { this.reconcileAgain = true; return this.reconciliation; }
+        return this.reconciliation = (async () => {
+            const removed = new Set<string>();
+            do {
+                this.reconcileAgain = false;
+                for (const id of await this.serial(() => this.reconcileLocked())) removed.add(id);
+            } while (this.reconcileAgain);
+            return [...removed];
+        })()
+            .finally(() => { this.reconciliation = undefined; });
+    }
     private async reconcileLocked(): Promise<string[]> {
         const present = new Set<string>();
+        const confirmed: string[] = [];
         const presentMembers = new Set<string>();
         for (const item of await this.list()) {
             const id = item.clientUserMessageId; present.add(id);
@@ -265,6 +339,7 @@ export class SharedCodexQueue {
                 const changed = entry.nativeId !== item.id || JSON.stringify(entry.input) !== JSON.stringify(item.input);
                 entry.nativeId = item.id; entry.input = item.input; entry.state = 'queued';
                 if (changed) this.mirror?.(id, item.input);
+                confirmed.push(id);
             }
         }
         // Absence could mean consumed, removed, or lost during engine restart.
@@ -282,6 +357,10 @@ export class SharedCodexQueue {
         await this.save();
         const unknown = Object.entries(this.entries).filter(([, entry]) => entry.state === 'unknown').map(([id]) => id);
         if (unknown.length) this.uncertain(unknown);
+        // A fresh native snapshot resolves an earlier unknown delivery back to
+        // queued, even when its ID and text have not changed.
+        for (const id of presentMembers) if (this.state(id) === 'queued') confirmed.push(id);
+        if (confirmed.length) void this.requeued?.(confirmed).catch(() => {});
         await this.publishReleased();
         return dequeued;
     }
@@ -483,11 +562,22 @@ export class SharedCodexQueue {
         }
     }
 
-    replay(): void {
+    async replay(): Promise<void> {
+        await this.committedMany([]);
+        const queued: string[] = [];
+        const consumed: string[] = [];
         for (const [id, entry] of Object.entries(this.entries)) {
-            if (entry.state === 'queued' || entry.state === 'released') this.mirror?.(id, entry.input);
+            if (entry.state === 'queued' || entry.state === 'released') {
+                this.mirror?.(id, entry.input); queued.push(id);
+            }
             if (entry.state === 'canceled') this.mirror?.(id, null);
+            if (entry.state === 'consumed') consumed.push(id);
         }
+        // Native history can omit older inputs after compaction. The durable
+        // ledger still proves their acceptance if the hub missed the first ACK.
+        for (const id of consumed) this.pendingReceipts.set(id, undefined);
+        await this.publishReceipts();
+        if (queued.length) await this.requeued?.(queued);
     }
 
     enqueue(id: string, input: QueueInput, resumeInterrupted = false, batchKey?: string): Promise<void> {
@@ -496,7 +586,7 @@ export class SharedCodexQueue {
     private async enqueueLegacy(id: string, input: QueueInput, resumeInterrupted: boolean): Promise<void> {
         const existing = this.entries[id];
         if (existing && !['rejected', 'canceled', 'released'].includes(existing.state)) {
-            if (existing.state === 'consumed') this.consumed([id]);
+            if (existing.state === 'consumed') { await this.committedMany([]); this.publishConsumed([id]); }
             else await this.reconcileLocked();
             return;
         }
@@ -526,7 +616,7 @@ export class SharedCodexQueue {
     private async enqueueBatched(id: string, input: QueueInput, resumeInterrupted: boolean, batchKey: string): Promise<void> {
         const existing = this.entries[id];
         if (existing && !['rejected', 'canceled', 'released'].includes(existing.state)) {
-            if (existing.state === 'consumed') this.consumed([id]);
+            if (existing.state === 'consumed') { await this.committedMany([]); this.publishConsumed([id]); }
             else await this.reconcileLocked();
             return;
         }
@@ -612,24 +702,34 @@ export class SharedCodexQueue {
 
     cancel(id: string): Promise<boolean | 'consumed' | 'indeterminate'> {
         return this.serial(async () => {
-            const entry = this.entries[id];
-            if (!entry) return 'indeterminate';
-            if (entry.state === 'consumed') return 'consumed';
-            if (entry.state === 'canceled' || entry.state === 'rejected' || entry.state === 'released') {
-                entry.state = 'canceled'; await this.save(); return true;
+            let entry = this.entries[id];
+            if (entry?.state === 'consumed') return 'consumed';
+            if (entry && (entry.state === 'canceled' || entry.state === 'rejected' || entry.state === 'released')) {
+                entry.state = 'canceled'; await this.save(); this.mirror?.(id, null); return true;
             }
-            if (entry.batchId) return this.cancelBatchMember(entry, id);
-            try { await this.reconcileLocked(); }
-            catch { this.uncertain([id]); return 'indeterminate'; }
+            if (entry?.batchId) return this.cancelBatchMember(entry, id);
+            if (!entry?.nativeId) {
+                try { await this.reconcileLocked(); }
+                catch { this.uncertain([id]); return 'indeterminate'; }
+            }
             if (this.state(id) === 'consumed') return 'consumed';
-            if (!entry.nativeId) return 'indeterminate';
+            // Another frontend may have queued input before this ledger saw it.
+            // Ask the native owner before concluding that delivery is unknown.
+            entry = this.entries[id];
+            if (entry?.batchId) return this.cancelBatchMember(entry, id);
+            if (!entry?.nativeId) return 'indeterminate';
             entry.state = 'unknown'; await this.save();
             try {
                 const result = z.object({ deleted: z.boolean() }).parse(await this.client.request('thread/queue/delete', {
                     threadId: this.threadId, queuedSubmissionId: entry.nativeId
                 }));
                 if (this.state(id) === 'consumed') return 'consumed';
-                if (result.deleted) { entry.state = 'canceled'; await this.save(); return true; }
+                if (result.deleted) {
+                    entry.state = 'canceled'; await this.save();
+                    // Publish the confirmed deletion independently of the cancel
+                    // RPC ACK, which the hub may already have timed out waiting for.
+                    this.mirror?.(id, null); return true;
+                }
                 this.uncertain([id]); return 'indeterminate';
             } catch { this.uncertain([id]); return 'indeterminate'; }
         });
@@ -709,7 +809,7 @@ export class SharedCodexQueue {
             } else return { steered: false, error: 'Message not queued' };
             try {
                 await this.client.request('turn/steer', { threadId: this.threadId, expectedTurnId, input: entry.input, clientUserMessageId: id });
-                entry.state = 'consumed'; await this.save(); this.consumed([id], true); return { steered: true };
+                entry.state = 'consumed'; await this.save(); this.publishConsumed([id], true); return { steered: true };
             } catch (error) {
                 if (this.state(id) === 'consumed') return { steered: true };
                 if (isIndeterminateError(error)) { this.uncertain([id]); return { steered: false, indeterminate: true }; }
@@ -775,7 +875,7 @@ export class SharedCodexQueue {
         entry.detachedSteer = true; await this.save();
         try {
             await this.client.request('turn/steer', { threadId: this.threadId, expectedTurnId, input, clientUserMessageId: id });
-            entry.state = 'consumed'; await this.save(); this.consumed([id], true); return { steered: true };
+            entry.state = 'consumed'; await this.save(); this.publishConsumed([id], true); return { steered: true };
         } catch (error) {
             if (this.state(id) === 'consumed') return { steered: true };
             if (isIndeterminateError(error)) { batch.state = 'unknown'; this.uncertain([id]); await this.save(); return { steered: false, indeterminate: true }; }

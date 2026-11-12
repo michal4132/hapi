@@ -32,6 +32,7 @@ class MockSession extends EventEmitter {
     sendUserMessage(text: string) { this.messages.push({ user: text }); }
     sendAgentMessage(body: unknown) { this.messages.push(body); }
     sendSessionEvent(body: unknown) { this.messages.push(body); }
+    async confirmMessagesConsumed(ids: string[]) { this.consumed.push(...ids); return ids; }
     emitMessagesConsumed(ids: string[]) { this.consumed.push(...ids); }
     emitSteerIndeterminate() {} keepAlive() {} emitSessionReady() {}
     async setSteerDeliveryState() { return true; }
@@ -55,7 +56,7 @@ vi.mock('../utils/buildHapiMcpBridge', () => ({ buildHapiMcpBridge: async () => 
 // Explicit opt-in: installed official binary, entirely isolated CODEX_HOME, mock Responses API only.
 describe.skipIf(process.env.HAPI_RUN_SHARED_CODEX_TESTS !== '1')('installed Codex shared runtime', () => {
     afterEach(() => { vi.unstubAllEnvs(); state.sessions.clear(); state.beforeBootstrap = undefined; });
-    it('streams native command output before the command completes', async () => {
+    it('streams command output and recovers dropped user-message events from native receipts', async () => {
         const directory = await mkdtemp('/tmp/hapi-shared-output-'); state.home = directory;
         const configDirectory = join(directory, 'codex'); const cwd = join(directory, 'work');
         await mkdir(configDirectory); await mkdir(cwd);
@@ -84,6 +85,13 @@ describe.skipIf(process.env.HAPI_RUN_SHARED_CODEX_TESTS !== '1')('installed Code
         let ready!: (value: import('./runtime').RuntimeReady) => void;
         const readiness = new Promise<import('./runtime').RuntimeReady>(resolve => { ready = resolve; });
         const abort = new AbortController();
+        const register = CodexAppServerClient.prototype.setNotificationHandler;
+        const lostReceipts = vi.spyOn(CodexAppServerClient.prototype, 'setNotificationHandler').mockImplementation(function (this: CodexAppServerClient, handler) {
+            register.call(this, handler ? (method, params) => {
+                if (record(record(params).item).type === 'userMessage') return;
+                handler(method, params);
+            } : null);
+        });
         const running = runSharedRuntime({ workingDirectory: cwd, permissionMode: 'yolo' }, ready, abort.signal);
         try {
             const { sessionId } = await Promise.race([readiness, running.then(() => { throw new Error('Runtime stopped before ready'); })]);
@@ -98,8 +106,10 @@ describe.skipIf(process.env.HAPI_RUN_SHARED_CODEX_TESTS !== '1')('installed Code
             await vi.waitFor(() => expect(results()).toHaveLength(1), { timeout: 5000 });
             expect(results()[0]).toMatchObject({ callId: progress()[0].callId, output: { stdout: 'first\nsecond\ndone\n' }, is_error: false });
             expect(new Set(progress().map(body => body.callId)).size).toBe(1);
+            await vi.waitFor(() => expect(session.consumed).toContain('stream-prompt'), { timeout: 10_000 });
         } finally {
             abort.abort(); await running.catch(() => {});
+            lostReceipts.mockRestore();
             await new Promise<void>(resolve => http.close(() => resolve()));
             await rm(directory, { recursive: true, force: true, maxRetries: 3 });
         }

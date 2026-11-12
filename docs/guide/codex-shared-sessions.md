@@ -192,6 +192,16 @@ Native pending queue text is mirrored to HAPI. Native edits and acknowledged
 removals update it. Losing a queue entry during transport recovery is not proof
 that it was canceled or executed.
 
+HAPI saves native acceptance receipts in the per-session ledger before publishing
+them. The Hub acknowledges the exact message IDs committed to SQLite; missing or
+partial acknowledgements are retried without resubmitting the input. Live receipts
+are captured independently of queue refreshes and history rendering. While delivery
+is unsettled, HAPI checks the native queue and incrementally scans the thread's local
+rollout for completed user-message IDs, including records before compaction. Native
+history is the fallback when the rollout is unavailable. This recovery also runs
+after reconnect and process replacement; matching message text is never treated as
+proof of delivery.
+
 During live context compaction, Web may show **Compacting context — waiting for
 message acceptance** for input just removed from the native queue. This is not
 an acceptance acknowledgement: only the native user-message event or history
@@ -240,7 +250,8 @@ is never automatically repeated: inspect the Runner's operation journal under
 machine, a loaded native source, or a Runner needing an upgrade produces an error.
 
 - Hub outage: existing native threads continue. Reconnect reconciles history,
-  queue and pending state with stable IDs.
+  queue and pending state with stable IDs. Confirmed delivery and cancellation
+  are replayed from the durable ledger even if compacted history omits the input.
 - Runner restart: use existing Runner process tracking/recovery. Live attachment
   uses private endpoint records directly; no extra scan/adoption loop. Unknown
   shared-root webhooks are not grounds to kill a sibling execution.

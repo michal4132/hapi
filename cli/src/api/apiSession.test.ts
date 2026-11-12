@@ -167,6 +167,25 @@ function deferred<T>() {
     return { promise, resolve, reject }
 }
 
+it('requires a hub receipt ACK, tolerates timeouts, and ignores unrelated acknowledged IDs', async () => {
+    socketHarness.sockets.length = 0
+    const client = new ApiSessionClient('token', createSession({ namespace: 'default' }))
+    const socket = socketHarness.sockets[0]!
+    socket.triggerConnect()
+    try {
+        socket.emitWithAckImpl = async () => { throw new Error('timeout') }
+        expect(await client.confirmMessagesConsumed(['local'])).toEqual([])
+        socket.emitWithAckImpl = async (event, payload) => {
+            expect(event).toBe('messages-consumed')
+            expect(payload).toMatchObject({ localIds: ['local'], steered: true })
+            return { localIds: ['local', 'unrelated', 12] }
+        }
+        expect(await client.confirmMessagesConsumed(['local'], true)).toEqual(['local'])
+        socket.connected = false
+        expect(await client.confirmMessagesConsumed(['local'])).toEqual([])
+    } finally { client.close() }
+})
+
 function triggerIncomingUserMessage(
     socket: (typeof socketHarness.sockets)[number],
     message: {

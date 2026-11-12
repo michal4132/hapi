@@ -68,11 +68,11 @@ type AckCallback = (
     }>
 ) => void
 
-function makeIo(onEmit: (ack: AckCallback) => void, socketCount = 1): Server {
+function makeIo(onEmit: (ack: AckCallback, timeoutMs: number) => void, socketCount = 1): Server {
     const broadcastRoom = {
-        timeout: (_ms: number) => ({
+        timeout: (ms: number) => ({
             emit: (_event: string, _data: unknown, callback: AckCallback) => {
-                onEmit(callback)
+                onEmit(callback, ms)
             }
         }),
         emit: () => {}
@@ -104,6 +104,18 @@ function makePublisher() {
 // ---------------------------------------------------------------------------
 
 describe('MessageService goal status filtering', () => {
+    it.each(['queued', 'indeterminate', 'dispatching'] as const)('allows native cancellation time to confirm %s delivery', async deliveryState => {
+        const store = makeStore()
+        const session = store.sessions.getOrCreateSession('shared-cancel-budget', { capabilities: { concurrentClients: true } }, null, 'default')
+        store.messages.addMessage(session.id, { role: 'user', content: 'pending' }, 'pending')
+        store.messages.setMessagesDeliveryState(session.id, ['pending'], deliveryState)
+        const service = new MessageService(store, makeIo((ack, timeoutMs) => {
+            // A native list/delete round trip may outlive the old 500ms window.
+            ack(timeoutMs < 1_000 ? new Error('timeout') : null, timeoutMs < 1_000 ? [] : [{ removed: false, consumed: true }])
+        }), makePublisher() as unknown as EventPublisher)
+        expect(await service.cancelQueuedMessage(session.id, 'pending')).toMatchObject({ status: 'invoked' })
+        expect(store.messages.lookupQueuedMessage(session.id, 'pending').status).toBe('invoked')
+    })
     it('does not discard or replay an uncertain shared input on a not-found cancellation ACK', async () => {
         const store = makeStore()
         const session = store.sessions.getOrCreateSession('shared-unknown', { capabilities: { concurrentClients: true } }, null, 'default')

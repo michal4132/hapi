@@ -27,6 +27,25 @@ class FakeSocket {
     }
 }
 
+it('acknowledges only durable receipts and retries an item whose message row arrives later', () => {
+    const store = new Store(':memory:')
+    const session = store.sessions.getOrCreateSession('receipt-ack', {}, null, 'default')
+    const socket = new FakeSocket()
+    registerSessionHandlers(socket as unknown as CliSocketWithData, {
+        store, resolveSessionAccess: () => ({ ok: true, value: session }), emitAccessError() {}
+    })
+    const ack = mock(() => {})
+    socket.trigger('messages-consumed', { sid: session.id, localIds: ['later'] }, ack)
+    expect(ack).toHaveBeenLastCalledWith({ localIds: [] })
+    socket.trigger('message', { sid: session.id, localId: 'later', message: { role: 'user', content: { type: 'text', text: 'hello' } } })
+    socket.trigger('messages-consumed', { sid: session.id, localIds: ['later', 'missing'] }, ack)
+    expect(ack).toHaveBeenLastCalledWith({ localIds: ['later'] })
+    expect(store.messages.getLocalMessageStates(session.id, ['later'])[0].invokedAt).not.toBeNull()
+    socket.trigger('messages-consumed', { sid: session.id, localIds: ['later'] }, ack)
+    expect(ack).toHaveBeenLastCalledWith({ localIds: ['later'] })
+    store.close()
+})
+
 it('does not rebroadcast stored messages and retains repeated consumption acknowledgements', () => {
     const store = new Store(':memory:')
     const session = store.sessions.getOrCreateSession('dedupe-replay', {}, null, 'default')
