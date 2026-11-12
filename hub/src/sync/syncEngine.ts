@@ -2268,24 +2268,25 @@ export class SyncEngine {
         await this.rpcGateway.abortSession(sessionId)
     }
 
-    private assertConversationHistoryIdle(session: Session, allowRunningHistoricalFork = false, requireActive = true): void {
+    private assertConversationHistoryIdle(session: Session, options: {
+        allowRunningHistoricalFork?: boolean
+        requireActive?: boolean
+        preserveSourceQueue?: boolean
+    } = {}): void {
         if (this.openCodeRewindPending(session.id)) throw new Error('OpenCode rewind requires reconciliation')
-        if (requireActive && !session.active) {
+        if (options.requireActive !== false && !session.active) {
             throw new Error('Session must be active')
         }
         if (session.active && session.agentState?.controlledByUser === true && !session.metadata?.capabilities?.concurrentClients) {
             throw new Error('Conversation history actions require a remote session')
         }
-        if (session.thinking && !allowRunningHistoricalFork) {
+        if (session.thinking && !options.allowRunningHistoricalFork) {
             throw new Error('Session is busy')
         }
         if (session.metadata?.conversationHistoryDiverged === true) {
             throw new Error('Conversation history is diverged; refuse further fork/rewind')
         }
-        const queued = this.store.messages.getUninvokedLocalMessages(session.id)
-        if (queued.length > 0) {
-            throw new Error('Session has queued messages')
-        }
+        if (!options.preserveSourceQueue) this.assertConversationHistoryQueueResolved(session.id)
         // A pending Claude rewind means the hub transcript and the native
         // boundary are mid-handoff: the hub truncated at RPC success and the
         // CLI is re-arming the native boundary. Forking or rewinding here
@@ -2293,6 +2294,24 @@ export class SyncEngine {
         // drift), so history actions wait for the next prompt to settle it.
         if (session.metadata?.claudeRewind) {
             throw new Error('A Claude rewind is pending; send a message to settle it first')
+        }
+    }
+
+    private assertNativeForkHistoryIdle(source: Session, historical: boolean): void {
+        const codex = this.resolveFlavor(source) === 'codex'
+        this.assertConversationHistoryIdle(source, {
+            allowRunningHistoricalFork: codex && historical,
+            preserveSourceQueue: codex && source.metadata?.capabilities?.concurrentClients === true
+        })
+    }
+
+    private assertConversationHistoryQueueResolved(sessionId: string): void {
+        const queued = this.store.messages.getUninvokedLocalMessages(sessionId)
+        if (queued.some(message => message.deliveryState === 'indeterminate' || message.deliveryState === 'dispatching')) {
+            throw new Error('Session has messages with unconfirmed delivery. Resolve their delivery status in the message queue before forking or rewinding')
+        }
+        if (queued.length > 0) {
+            throw new Error('Session has queued messages')
         }
     }
 
@@ -2656,7 +2675,11 @@ export class SyncEngine {
             this.setArchivedForkAttempt(source.id, namespace, undefined)
             return { type: 'success', sessionId: childId }
         } catch (error) {
-            return { type: 'error', message: `${error instanceof Error ? error.message : String(error)}. The source was not reopened; retry the same fork to reconcile a pending operation.` }
+            const pending = this.sessionCache.getSessionByNamespace(source.id, namespace)?.metadata?.codexArchivedFork
+            const guidance = pending
+                ? 'The source was not reopened; retry the same fork to reconcile a pending operation.'
+                : 'The source was not reopened.'
+            return { type: 'error', message: `${error instanceof Error ? error.message : String(error)}. ${guidance}` }
         }
     }
 
@@ -2684,7 +2707,7 @@ export class SyncEngine {
                     ...(existing.metadata.conversationBranch.state !== 'started'
                         ? { warning: 'Launch outcome is uncertain. Inspect this child before starting another branch.' } : {}) }
             }
-            this.assertConversationHistoryIdle(source, false, false)
+            this.assertConversationHistoryIdle(source, { requireActive: false })
             if (!['claude', 'codex'].includes(source.metadata?.flavor ?? 'claude')) {
                 throw new Error('Portable branches currently support Claude Code and Codex source sessions')
             }
@@ -2704,7 +2727,7 @@ export class SyncEngine {
             // Catalog discovery is asynchronous; reject if a new turn began meanwhile.
             const latestSource = this.getSessionByNamespace(sessionId, namespace)
             if (!latestSource) throw new Error('Source session no longer exists')
-            this.assertConversationHistoryIdle(latestSource, false, false)
+            this.assertConversationHistoryIdle(latestSource, { requireActive: false })
             if (latestSource.metadata?.machineId !== machineId || latestSource.metadata?.path !== directory) {
                 throw new Error('Source location changed; reopen the branch dialog')
             }
@@ -2819,7 +2842,7 @@ export class SyncEngine {
             throw new Error('Inactive fork requires a Codex session with native history and a machine binding')
         }
         if (metadata.conversationHistoryDiverged) throw new Error('Conversation history is diverged; refuse further fork/rewind')
-        if (this.store.messages.getUninvokedLocalMessages(source.id).length) throw new Error('Session has queued messages')
+        // Native archived forks copy persisted history. Pending input belongs to the source.
         const machine = this.getMachine(metadata.machineId)
         if (!machine?.active || machine.namespace !== namespace) throw new Error('Source machine is offline')
         if (!machine.metadata?.capabilities?.includes(MACHINE_CAPABILITIES.ForkArchivedCodex)) {
@@ -2993,8 +3016,7 @@ export class SyncEngine {
         }
 
         try {
-            this.assertConversationHistoryIdle(source,
-                (Boolean(messageLocalId) || mode === 'latestCompleted') && flavor === 'codex')
+            this.assertNativeForkHistoryIdle(source, Boolean(messageLocalId) || mode === 'latestCompleted')
         } catch (error) {
             return guardError(error)
         }
@@ -3109,7 +3131,7 @@ export class SyncEngine {
         }
         if (!source.active) return this.forkArchivedCodexSession(source, namespace, messageLocalId)
         try {
-            this.assertConversationHistoryIdle(source, (Boolean(messageLocalId) || latestCompleted) && this.resolveFlavor(source) === 'codex')
+            this.assertNativeForkHistoryIdle(source, Boolean(messageLocalId) || latestCompleted)
         } catch (error) {
             return { type: 'error', message: error instanceof Error ? error.message : String(error) }
         }

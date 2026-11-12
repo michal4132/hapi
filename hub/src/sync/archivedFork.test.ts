@@ -41,6 +41,45 @@ function fixture() {
 }
 
 describe('archived Codex fork coordination', () => {
+    it.each(['queued', 'indeterminate', 'dispatching'] as const)('forks archived history without moving %s input to the child', async (deliveryState) => {
+        const f = fixture()
+        try {
+            f.store.messages.addMessage(f.source.id, { role: 'user', content: 'ready?' }, 'pending-message')
+            f.store.messages.setMessagesDeliveryState(f.source.id, ['pending-message'], deliveryState)
+            const result = await f.engine.forkConversation(f.source.id, 'ns', 'boundary')
+            expect(result.type).toBe('success')
+            if (result.type !== 'success') throw new Error(result.message)
+            expect(f.store.messages.getUninvokedLocalMessages(result.sessionId)).toHaveLength(0)
+            expect(f.store.messages.lookupQueuedMessage(f.source.id, 'pending-message').status).toBe(deliveryState)
+            expect(f.engine.getSession(f.source.id)?.active).toBe(false)
+            expect(f.counts()).toEqual({ forks: 1, spawns: 1 })
+        } finally { f.engine.stop() }
+    })
+
+    it('does not claim a fork is pending when the source machine is offline', async () => {
+        const f = fixture()
+        try {
+            f.engine.getMachine(f.machineId)!.active = false
+            const result = await f.engine.forkConversation(f.source.id, 'ns', 'boundary')
+            expect(result.type).toBe('error')
+            if (result.type !== 'error') throw new Error('Expected offline error')
+            expect(result.message).toContain('Source machine is offline')
+            expect(result.message).not.toContain('retry the same fork')
+        } finally { f.engine.stop() }
+    })
+
+    it('retains retry guidance when a native fork operation really is pending', async () => {
+        const f = fixture()
+        try {
+            f.rpc.forkArchivedCodex = async () => ({ error: 'Native response was lost', rollbackSafe: false })
+            const result = await f.engine.forkConversation(f.source.id, 'ns', 'boundary')
+            expect(result.type).toBe('error')
+            if (result.type !== 'error') throw new Error('Expected an unconfirmed fork')
+            expect(result.message).toContain('retry the same fork')
+            expect(f.engine.getSession(f.source.id)?.metadata?.codexArchivedFork).toBeDefined()
+        } finally { f.engine.stop() }
+    })
+
     it('refuses local resume discovery of a CLI-archived source while its fork child is starting', async () => {
         const f = fixture()
         let entered!: () => void
@@ -204,12 +243,11 @@ describe('archived Codex fork coordination', () => {
             expect((await f.engine.reopenSession(f.source.id, 'ns')).type).toBe('success')
         } finally { f.engine.stop() }
     })
-    it.each(['offline', 'old-runner', 'queued', 'diverged', 'missing-native'])('rejects %s before reserving a child', async condition => {
+    it.each(['offline', 'old-runner', 'diverged', 'missing-native'])('rejects %s before reserving a child', async condition => {
         const f = fixture()
         try {
             if (condition === 'offline') f.engine.getMachine(f.machineId)!.active = false
             if (condition === 'old-runner') f.engine.getMachine(f.machineId)!.metadata!.capabilities = []
-            if (condition === 'queued') f.store.messages.addMessage(f.source.id, { role: 'user', content: 'not invoked' }, 'queued')
             if (condition === 'diverged' || condition === 'missing-native') {
                 const current = f.store.sessions.getSession(f.source.id)!
                 f.store.sessions.updateSessionMetadata(f.source.id, {
@@ -238,7 +276,7 @@ describe('archived Codex fork coordination', () => {
             // also fail the later eligibility guard (no native session id).
             expect(await f.engine.forkConversation(f.source.id, 'ns')).toEqual({
                 type: 'error',
-                message: 'Fork external threads in the owning desktop, then use hapi attach. The source was not reopened; retry the same fork to reconcile a pending operation.'
+                message: 'Fork external threads in the owning desktop, then use hapi attach. The source was not reopened.'
             })
             expect(f.counts()).toEqual({ forks: 0, spawns: 0 })
         } finally { f.engine.stop() }

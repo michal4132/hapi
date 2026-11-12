@@ -373,7 +373,9 @@ describe('preview-capable shared runtime', () => {
     }
 
     it('asks the runtime for the boundary cut and carries the native pin', async () => {
-        const { engine, source, rpc, preview } = sharedFixture()
+        const { store, engine, source, rpc, preview } = sharedFixture()
+        store.messages.addMessage(source.id, { role: 'user', content: 'queued' }, 'queued')
+        expect(await preview('rewind', 'u2')).toEqual({ type: 'error', message: 'Session has queued messages' })
         const previewCalls: unknown[] = []
         rpc.previewForkBoundary = async (_id, payload) => {
             previewCalls.push(payload)
@@ -488,8 +490,10 @@ describe('preview-capable shared runtime', () => {
         }, { controlledByUser: false }, 'default')
         store.messages.addMessage(source.id, { role: 'user', content: { type: 'text', text: 'u1' } }, 'u1')
         store.messages.markMessagesInvoked(source.id, ['u1'], Date.now())
-        const result = await engine.forkPreview(source.id, 'default', 'current')
-        expect(result).toMatchObject({ type: 'success', preview: { mode: 'current' } })
+        store.messages.addMessage(source.id, { role: 'user', content: 'queued' }, 'queued')
+        const result = expectPreview(await engine.forkPreview(source.id, 'default', 'current'))
+        expect(result.keptTail.map(row => row.localId)).toEqual(['u1'])
+        expect(result.mode).toBe('current')
     })
 
     it('refuses an archived message preview without a native history point', async () => {

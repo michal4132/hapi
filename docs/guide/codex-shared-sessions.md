@@ -296,8 +296,10 @@ endpoints/tokens never go into HAPI session metadata or SSE.
 - **Fork at message** can branch from a finished historical turn while a later
   turn is still running. It excludes the selected user message's native turn
   and all later turns; the source keeps running. The selected turn and retained
-  prefix must have finished, and queued messages or conflicting history actions
-  still block the operation. **Fork current** continues to require an idle session.
+  prefix must have finished. Pending or unconfirmed messages stay with the source
+  and do not block native forks; they are never copied or resent to the child.
+  Conflicting history actions still block the operation. **Fork current**
+  continues to require an idle session.
 - `--worktree` and unsupported launch flags fail explicitly; create/select the
   working directory before launch. `--oss` requires an explicit
   `--local-provider`. Bare resume pickers use `hapi resume` or the attached TUI.

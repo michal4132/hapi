@@ -20,6 +20,37 @@ function fixture() {
 }
 
 describe('shared Codex hub binding', () => {
+    it.each(['queued', 'indeterminate', 'dispatching'] as const)('keeps %s input on the source when forking shared native history', async (deliveryState) => {
+        const { store, engine, create, rpc } = fixture()
+        try {
+            const source = create('source', { conversationHistoryPoints: { boundary: true } })
+            const child = create('child', { forkedFrom: source.id })
+            store.messages.addMessage(source.id, { role: 'user', content: 'boundary' }, 'boundary')
+            store.messages.markMessagesInvoked(source.id, ['boundary'], Date.now())
+            store.messages.addMessage(source.id, { role: 'user', content: 'ready?' }, 'pending')
+            store.messages.setMessagesDeliveryState(source.id, ['pending'], deliveryState)
+            rpc.forkConversation = async () => ({ nativeSessionId: 'native-child', sessionId: child.id })
+            for (const boundary of ['boundary', undefined]) {
+                expect(await engine.forkConversation(source.id, 'default', boundary)).toEqual({ type: 'success', sessionId: child.id })
+            }
+            expect(store.messages.getUninvokedLocalMessages(child.id)).toHaveLength(0)
+            expect(store.messages.lookupQueuedMessage(source.id, 'pending').status).toBe(deliveryState)
+            const rewind = await engine.rewindConversation(source.id, 'default', 'boundary')
+            expect(rewind.type).toBe('error')
+            if (rewind.type === 'error') expect(rewind.message).toContain(deliveryState === 'queued' ? 'queued messages' : 'unconfirmed delivery')
+        } finally { engine.stop() }
+    })
+
+    it('retains the queue guard for sessions without shared native fork semantics', async () => {
+        const { store, engine, create, rpc } = fixture()
+        try {
+            const source = create('legacy', { capabilities: { conversationHistory: { forkCurrent: true } } })
+            store.messages.addMessage(source.id, { role: 'user', content: 'pending' }, 'pending')
+            rpc.forkConversation = async () => { throw new Error('Must not dispatch') }
+            expect(await engine.forkConversation(source.id, 'default')).toMatchObject({ type: 'error', message: 'Session has queued messages' })
+        } finally { engine.stop() }
+    })
+
     it('restores the generated fork summary after child startup replaces provisional metadata', async () => {
         const { store, engine, create, rpc } = fixture()
         try {
@@ -60,8 +91,8 @@ describe('shared Codex hub binding', () => {
             expect(await engine.forkConversation(source.id, 'default')).toMatchObject({ type: 'error', message: 'Session is busy' })
             expect(await engine.rewindConversation(source.id, 'default', 'boundary')).toMatchObject({ type: 'error', message: 'Session is busy' })
             store.messages.addMessage(source.id, { role: 'user', content: 'queued' }, 'queued')
-            expect(await engine.forkConversation(source.id, 'default', 'boundary')).toMatchObject({ type: 'error', message: 'Session has queued messages' })
-            expect(calls).toBe(1)
+            expect(await engine.forkConversation(source.id, 'default', 'boundary')).toEqual({ type: 'success', sessionId: child.id })
+            expect(calls).toBe(2)
         } finally { engine.stop() }
     })
     it('guards plan actions by namespace and runtime, leaving stale-plan and retry validation to CLI', async () => {
